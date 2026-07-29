@@ -13,6 +13,8 @@ export interface VersionDto {
   status: StoreVersion["status"];
   fileName: string;
   fileSize: number;
+  /** False once the upload has left the server — a declined submission. */
+  hasFile: boolean;
   checksum: string | null;
   note: string | null;
   reviewNote: string | null;
@@ -110,6 +112,7 @@ export function toVersionDto(v: StoreVersion): VersionDto {
     status: v.status,
     fileName: v.fileName,
     fileSize: Number(v.fileSize),
+    hasFile: v.filePath !== "",
     checksum: v.checksum,
     note: v.note,
     reviewNote: v.reviewNote,

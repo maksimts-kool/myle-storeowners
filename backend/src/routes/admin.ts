@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -12,7 +13,7 @@ import {
   templateFilePath,
 } from "../services/file-storage.js";
 import { roomSchema } from "../services/room.js";
-import { floorForCode, loadStore, toStoreDetail, toTemplateDto } from "../services/store-service.js";
+import { floorForCode, loadStore, toStoreDetail, toTemplateDto, toVersionDto } from "../services/store-service.js";
 
 const discordId = z
   .string()
@@ -61,6 +62,10 @@ const createStoreSchema = z.object({
   room: roomInput.optional(),
 });
 
+// `initialVersion` + `creationDate` rewrite the store identifier. They can be
+// set at any point in a store's life — including after a file has been
+// published — because the sign in game is edited by hand and the portal has to
+// be able to follow it.
 const updateStoreSchema = z.object({
   floor: z.coerce.number().int().min(1).max(10).optional(),
   displayName: z.string().trim().min(1).max(80).optional(),
@@ -80,6 +85,37 @@ const updateStoreSchema = z.object({
 });
 
 const reviewSchema = z.object({ reviewNote: z.string().trim().max(1000).optional() });
+
+/** Rejects C0/C1 control characters, which have no business in a file name. */
+function isPrintable(value: string): boolean {
+  return [...value].every((char) => {
+    const code = char.codePointAt(0)!;
+    return code > 0x1f && code !== 0x7f && (code < 0x80 || code > 0x9f);
+  });
+}
+
+// A submission's file name is only a label: the bytes live under the version id,
+// so a rename may not change the extension the stored file was saved with.
+const renameFileSchema = z.object({
+  fileName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .refine((v) => !/[\\/]/.test(v), "A file name cannot contain a path")
+    .refine((v) => isPrintable(v), "A file name cannot contain control characters")
+    .refine((v) => path.basename(v) === v && v !== "." && v !== "..", "Use a plain file name"),
+});
+
+/**
+ * Declining is final: the file is deleted from the server at that moment, so the
+ * row that stays behind is history and nothing can be done with it afterwards.
+ */
+function assertNotDeclined(version: StoreVersion): void {
+  if (version.status === "DECLINED") {
+    throw badRequest("declined_version_final", "This submission was declined and its file was removed from the server");
+  }
+}
 
 async function loadVersionInStore(deps: RouteDeps, code: string, id: string): Promise<{ store: Store; version: StoreVersion }> {
   const version = await deps.db.storeVersion.findFirst({ where: { id, storeCode: code }, include: { store: true } });
@@ -157,16 +193,10 @@ export function registerAdminRoutes(app: FastifyInstance, deps: RouteDeps): void
     if (store.status === "ELECTION" && (input.status !== undefined || input.ownerDiscordId !== undefined)) {
       throw badRequest("store_in_election", "Close or cancel the election before changing this store's status or owner");
     }
-    const isCreatingIdentifier = input.initialVersion !== undefined;
-    if (isCreatingIdentifier && store.storeIdentifier) {
-      throw badRequest("store_identifier_exists", "This store already has an identifier");
-    }
-    if (isCreatingIdentifier) {
-      const existingVersion = await db.storeVersion.findFirst({ where: { storeCode: store.code }, select: { id: true } });
-      if (existingVersion) {
-        throw badRequest("store_identifier_locked", "Set the store identifier before the first file is uploaded");
-      }
-    }
+    // The identifier can be rewritten whenever, so a game owner can correct the
+    // version the sign shows even after files have been published. Uploads
+    // continue after whichever is higher — the identifier or the last upload.
+    const isSettingIdentifier = input.initialVersion !== undefined;
     const owner = input.ownerDiscordId && input.ownerDiscordId !== null
       ? await robloxIdentity.verifiedMemberForDiscord(input.ownerDiscordId)
       : null;
@@ -185,7 +215,7 @@ export function registerAdminRoutes(app: FastifyInstance, deps: RouteDeps): void
         ...(input.ownerDiscordId !== undefined ? { ownerDiscordId: input.ownerDiscordId } : {}),
         ...(ownerDisplayName !== undefined ? { ownerDisplayName } : {}),
         ...(input.room !== undefined ? { room: roomValue(input.room) } : {}),
-        ...(isCreatingIdentifier
+        ...(isSettingIdentifier
           ? {
               storeIdentifier: storeIdentifier(store.code, input.initialVersion!, input.creationDate!),
               startingVersion: input.initialVersion!,
@@ -206,25 +236,45 @@ export function registerAdminRoutes(app: FastifyInstance, deps: RouteDeps): void
     return { ok: true };
   });
 
+  // Rename the file on a submission. Only the label changes — the stored bytes
+  // are named after the version id — so the extension has to stay put.
+  app.patch<{ Params: { code: string; id: string } }>("/api/admin/stores/:code/versions/:id", admin, async (request) => {
+    const { fileName } = renameFileSchema.parse(request.body ?? {});
+    const { version } = await loadVersionInStore(deps, request.params.code, request.params.id);
+    if (!version.filePath) {
+      throw badRequest("version_file_removed", "This submission's file is no longer on the server");
+    }
+    assertAllowedExtension(fileName);
+    const storedExtension = path.extname(version.filePath).toLowerCase();
+    if (path.extname(fileName).toLowerCase() !== storedExtension) {
+      throw badRequest("extension_mismatch", `Keep the ${storedExtension} extension of the stored file`);
+    }
+    const updated = await db.storeVersion.update({ where: { id: version.id }, data: { fileName } });
+    return { version: toVersionDto(updated) };
+  });
+
   // Review actions.
   const applyReview = async (
     request: FastifyRequest<{ Params: { code: string; id: string } }>,
     status: StoreVersion["status"],
-  ): Promise<{ store: Store; version: StoreVersion }> => {
+  ): Promise<{ store: Store; version: StoreVersion; previousFilePath: string }> => {
     const parsed = reviewSchema.parse(request.body ?? {});
     const { store, version } = await loadVersionInStore(deps, request.params.code, request.params.id);
     if (version.status === "PUBLISHED") {
       throw badRequest("live_version_locked", "Publish a replacement before changing the live file");
     }
+    assertNotDeclined(version);
     const updated = await db.storeVersion.update({
       where: { id: version.id },
       data: {
         status,
         reviewedByDiscordId: request.user.sub,
+        // A declined file leaves the server, so the row must stop pointing at it.
+        ...(status === "DECLINED" ? { filePath: "" } : {}),
         ...(parsed.reviewNote !== undefined ? { reviewNote: parsed.reviewNote } : {}),
       },
     });
-    return { store, version: updated };
+    return { store, version: updated, previousFilePath: version.filePath };
   };
 
   app.post<{ Params: { code: string; id: string } }>("/api/admin/stores/:code/versions/:id/approve", admin, async (request) => {
@@ -233,8 +283,18 @@ export function registerAdminRoutes(app: FastifyInstance, deps: RouteDeps): void
     return { version: { id: version.id, status: version.status } };
   });
 
+  // Declining is the end of the road for a submission: the rejected file is
+  // deleted from the server and the row is left as a history entry only.
   app.post<{ Params: { code: string; id: string } }>("/api/admin/stores/:code/versions/:id/decline", admin, async (request) => {
-    const { store, version } = await applyReview(request, "DECLINED");
+    const { store, version, previousFilePath } = await applyReview(request, "DECLINED");
+    if (previousFilePath) {
+      await deleteFile(previousFilePath).catch((error: unknown) => {
+        request.log.error(
+          { operation: "declined_file_delete", storeCode: store.code, versionId: version.id, error },
+          "Could not delete the declined file",
+        );
+      });
+    }
     await notifier.submissionDeclined(store, version, version.reviewNote);
     return { version: { id: version.id, status: version.status } };
   });
@@ -242,6 +302,10 @@ export function registerAdminRoutes(app: FastifyInstance, deps: RouteDeps): void
   app.post<{ Params: { code: string; id: string } }>("/api/admin/stores/:code/versions/:id/publish", admin, async (request) => {
     const parsed = reviewSchema.parse(request.body ?? {});
     const { store, version } = await loadVersionInStore(deps, request.params.code, request.params.id);
+    assertNotDeclined(version);
+    if (!version.filePath) {
+      throw badRequest("version_file_removed", "This submission's file is no longer on the server");
+    }
     const published = await db.$transaction(async (tx) => {
       // Serialise publications for a store. This lock ensures two concurrent
       // publish requests cannot leave two versions marked as live.
@@ -272,17 +336,8 @@ export function registerAdminRoutes(app: FastifyInstance, deps: RouteDeps): void
     return { version: { id: published.id, status: published.status } };
   });
 
-  // Remove a historical upload and its stored file. The current live file is
-  // protected: publish a replacement first so the store never loses its live build.
-  app.delete<{ Params: { code: string; id: string } }>("/api/admin/stores/:code/versions/:id", admin, async (request) => {
-    const { version } = await loadVersionInStore(deps, request.params.code, request.params.id);
-    if (version.status === "PUBLISHED") {
-      throw badRequest("live_version_cannot_be_deleted", "Publish a replacement before removing the live file");
-    }
-    await db.storeVersion.delete({ where: { id: version.id } });
-    if (version.filePath) await deleteFile(version.filePath);
-    return { ok: true };
-  });
+  // There is no per-version delete: a declined file is removed on decline, and
+  // everything else leaves with the calendar year (services/retention.ts).
 
   // Upload a template (store-specific).
   app.post<{ Params: { code: string } }>("/api/admin/stores/:code/template", admin, async (request, reply) => {

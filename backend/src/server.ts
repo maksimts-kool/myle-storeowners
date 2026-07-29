@@ -15,6 +15,7 @@ import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerAdminApplicationRoutes, registerApplicationRoutes } from "./routes/applications.js";
 import { registerAdminElectionRoutes } from "./routes/elections.js";
 import { adoptLegacyElection, startElectionScheduler } from "./services/election-service.js";
+import { startHistoryRetention } from "./services/retention.js";
 import { registerDebugRoutes } from "./routes/debug.js";
 
 function errorType(error: unknown): string {
@@ -64,7 +65,13 @@ export async function buildServer(config: Config, prisma: typeof database): Prom
     app.log.error({ operation: "election_adopt", error }, "Could not adopt legacy election stores");
   });
   const stopScheduler = startElectionScheduler(prisma, app.log);
-  app.addHook("onClose", async () => stopScheduler());
+  // Version history only covers the current calendar year; older finished
+  // entries and their files are dropped without an admin touching anything.
+  const stopRetention = startHistoryRetention(prisma, app.log);
+  app.addHook("onClose", async () => {
+    stopScheduler();
+    stopRetention();
+  });
 
   app.setErrorHandler((error: unknown, request, reply) => {
     if (error instanceof HttpError) {

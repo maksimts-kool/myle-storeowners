@@ -24,13 +24,21 @@ function identifierPreview(code: string, version: number, date: string): string 
   return `${code.trim().toUpperCase()}.${String(version).padStart(3, "0")}.${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}`;
 }
 
+/** Splits a stored identifier such as "A1.003.240325" back into form values. */
+function identifierParts(store: StoreSummary | null): { version: string; date: string } | null {
+  const match = store?.storeIdentifier?.match(/^[^.]+\.(\d{1,3})\.(\d{2})(\d{2})(\d{2})$/);
+  if (!match) return null;
+  return { version: String(Number(match[1])), date: `20${match[2]}-${match[3]}-${match[4]}` };
+}
+
 function initialState(store: StoreSummary | null): FormState {
+  const parts = identifierParts(store);
   return {
     code: store?.code ?? "",
     status: store?.status ?? "OPEN",
     ownerDiscordId: store?.ownerDiscordId ?? "",
-    initialVersion: "1",
-    creationDate: today(),
+    initialVersion: parts?.version ?? "1",
+    creationDate: parts?.date ?? today(),
     room: store?.room ?? null,
   };
 }
@@ -64,12 +72,11 @@ export function StoreFormModal({
 
   const codeError = !isEdit && form.code && !/^[A-Za-z0-9_-]{1,16}$/.test(form.code) ? "1–16 letters, digits, - or _" : null;
   const version = Number(form.initialVersion);
-  const needsIdentifier = !store?.storeIdentifier;
-  const identifierVersionError = needsIdentifier && (!/^\d+$/.test(form.initialVersion) || version < 1 || version > 999)
+  const identifierVersionError = !/^\d+$/.test(form.initialVersion) || version < 1 || version > 999
     ? "Use a number from 1 to 999"
     : null;
-  const creationDateError = needsIdentifier && !/^\d{4}-\d{2}-\d{2}$/.test(form.creationDate) ? "Choose a creation date" : null;
-  const preview = needsIdentifier ? identifierPreview(form.code, version, form.creationDate) : null;
+  const creationDateError = !/^\d{4}-\d{2}-\d{2}$/.test(form.creationDate) ? "Choose a creation date" : null;
+  const preview = identifierPreview(form.code, version, form.creationDate);
   const ownerOptions = (verifiedMembers.data ?? []).map((member) => ({
     value: member.discordId,
     label: member.robloxUsername ? `${member.robloxUsername} · ${member.discordName}` : member.discordName,
@@ -84,21 +91,16 @@ export function StoreFormModal({
   const inElection = store?.status === "ELECTION";
 
   function submit() {
+    // The identifier goes with every save, so its version can be corrected long
+    // after the store's first file was published.
+    const identifier = { initialVersion: version, creationDate: form.creationDate };
     const payload = inElection
-      ? { room: form.room }
-      : { status: form.status, ownerDiscordId: form.ownerDiscordId || null, room: form.room };
+      ? { room: form.room, ...identifier }
+      : { status: form.status, ownerDiscordId: form.ownerDiscordId || null, room: form.room, ...identifier };
     if (isEdit) {
-      update.mutate({
-        code: store.code,
-        input: needsIdentifier ? { ...payload, initialVersion: version, creationDate: form.creationDate } : payload,
-      }, { onSuccess: onClose });
+      update.mutate({ code: store.code, input: payload }, { onSuccess: onClose });
     } else {
-      create.mutate({
-        code: form.code.trim().toUpperCase(),
-        ...payload,
-        initialVersion: version,
-        creationDate: form.creationDate,
-      }, { onSuccess: onClose });
+      create.mutate({ code: form.code.trim().toUpperCase(), ...payload }, { onSuccess: onClose });
     }
   }
 
@@ -146,27 +148,27 @@ export function StoreFormModal({
           onChange={(value) => set("ownerDiscordId", value ?? "")}
         />
         {verifiedMembers.isError && <Text size="xs" c="red">Verified members could not be loaded. You can still remove the current assignment.</Text>}
-        {needsIdentifier && (
-          <>
-            <TextInput
-              label="Version"
-              type="number"
-              min={1}
-              max={999}
-              value={form.initialVersion}
-              error={identifierVersionError}
-              description="Starting version number, for example 1."
-              onChange={(e) => set("initialVersion", e.currentTarget.value)}
-            />
-            <TextInput
-              label="Date of creation"
-              type="date"
-              value={form.creationDate}
-              error={creationDateError}
-              onChange={(e) => set("creationDate", e.currentTarget.value)}
-            />
-            {preview && <Text size="xs" c="dimmed">Identifier to create: {preview}</Text>}
-          </>
+        <TextInput
+          label="Version"
+          type="number"
+          min={1}
+          max={999}
+          value={form.initialVersion}
+          error={identifierVersionError}
+          description={isEdit
+            ? "The version the store sign shows. New uploads continue after it."
+            : "Starting version number, for example 1."}
+          onChange={(e) => set("initialVersion", e.currentTarget.value)}
+        />
+        <TextInput
+          label="Date of creation"
+          type="date"
+          value={form.creationDate}
+          error={creationDateError}
+          onChange={(e) => set("creationDate", e.currentTarget.value)}
+        />
+        {preview && (
+          <Text size="xs" c="dimmed">{isEdit ? "Store identifier: " : "Identifier to create: "}{preview}</Text>
         )}
 
         <RoomLayoutFields room={form.room} onChange={(room) => set("room", room)} />

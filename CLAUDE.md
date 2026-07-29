@@ -21,7 +21,7 @@ compose.yml  web (Caddy) + api + db
 | Path | What |
 | --- | --- |
 | `backend/src/routes/` | `auth`, `stores`, `admin`, `elections`, `applications`, `settings`, `debug` |
-| `backend/src/services/` | `store-service`, `election-service`, `file-storage`, `notifier`, `room`, `roblox-identity` |
+| `backend/src/services/` | `store-service`, `election-service`, `retention`, `file-storage`, `notifier`, `room`, `roblox-identity` |
 | `backend/src/config.ts` | All env vars, parsed and validated in one place |
 | `backend/prisma/schema.prisma` | Data model |
 | `backend/prisma/migrations/` | Versioned SQL, applied on deploy |
@@ -46,8 +46,26 @@ updates the store identifier to that version. Owner-facing status is *derived*
 from the latest submission, not stored separately: `Waiting for review` →
 `Approved — waiting to be published` → `Live in game` (or `Declined` / `Closed`).
 
+**Declining is final.** The rejected file is deleted from the volume there and
+then and `filePath` is cleared (`hasFile: false` in the DTO). The row survives as
+history, but it can no longer be approved, published, downloaded or renamed —
+the owner has to upload a new file. There is deliberately no per-version delete
+endpoint; nothing else removes an upload by hand.
+
+**Version history is kept for the current calendar year** (January–December).
+`services/retention.ts` runs on a timer and deletes `DECLINED` and `SUPERSEDED`
+rows created before 1 January (UTC) of the current year, plus their files. The
+live `PUBLISHED` file and anything still in review are never purged, however old.
+
 **Store identifier** is generated at store creation from code + version +
 creation date, e.g. `A1.001.230425`; uploaded versions increment automatically.
+An admin can rewrite the version and date at any time — including after files
+have been published — because the in-game sign is edited by hand. Uploads
+continue after whichever is higher, the identifier or the last upload.
+
+**A submission's file name is a label.** Stored bytes are named after the version
+id, so a rename (`PATCH /api/admin/stores/:code/versions/:id`) only changes what
+the portal shows and what downloads are called, and may not change the extension.
 
 **Roles.**
 - *Game owner* — Discord ID listed in `ADMIN_DISCORD_IDS`. Full access.

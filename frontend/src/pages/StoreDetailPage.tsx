@@ -161,7 +161,8 @@ function SubmissionProgress({ code, version }: { code: string; version: VersionD
           <div>
             <Text fw={700} fz="lg">Latest submission declined</Text>
             <Text size="sm" c="dimmed">
-              <Text span ff="monospace">{identifier}</Text> was declined — upload a new file to try again.
+              <Text span ff="monospace">{identifier}</Text> was declined and its file was removed from the server —
+              upload a new file to try again.
             </Text>
           </div>
         </Group>
@@ -288,7 +289,11 @@ export function StoreDetailPage() {
 
         {store.canViewRestrictedFiles && (
           <Card withBorder radius="lg" padding="lg">
-            <Divider label={<Text fw={700}>Version history</Text>} labelPosition="left" mb="md" />
+            <Divider label={<Text fw={700}>Version history</Text>} labelPosition="left" mb="xs" />
+            <Text size="xs" c="dimmed" mb="md">
+              History covers this calendar year, January to December. Declined and replaced entries from earlier years are
+              removed automatically; the live file and anything still in review always stay.
+            </Text>
             <VersionTable code={store.code} versions={store.versions} canManage={store.canManage} />
           </Card>
         )}

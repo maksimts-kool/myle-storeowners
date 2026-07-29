@@ -77,6 +77,8 @@ export interface VersionDto {
   status: VersionStatus;
   fileName: string;
   fileSize: number;
+  /** False once the upload has left the server — a declined submission. */
+  hasFile: boolean;
   checksum: string | null;
   note: string | null;
   reviewNote: string | null;
@@ -117,6 +119,7 @@ export interface StoreInput {
   displayName?: string;
   status?: StoreStatus;
   ownerDiscordId?: string | null;
+  // Together these rewrite the store identifier, at any point in a store's life.
   initialVersion?: number;
   creationDate?: string;
   room?: RoomSpec | null; // null clears a stored layout
@@ -288,8 +291,9 @@ export const createStore = (input: StoreInput) =>
 export const updateStore = (code: string, input: StoreInput) =>
   http.patch<{ store: StoreDetail }>(`/admin/stores/${code}`, input).then((r) => r.data.store);
 export const deleteStore = (code: string) => http.delete(`/admin/stores/${code}`).then((r) => r.data);
-export const deleteVersion = (code: string, id: string) =>
-  http.delete(`/admin/stores/${code}/versions/${id}`).then((r) => r.data);
+/** Renames the file on a submission; the extension has to stay the same. */
+export const renameVersionFile = (code: string, id: string, fileName: string) =>
+  http.patch<{ version: VersionDto }>(`/admin/stores/${code}/versions/${id}`, { fileName }).then((r) => r.data.version);
 
 export const reviewVersion = (
   code: string,

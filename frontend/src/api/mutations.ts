@@ -4,7 +4,7 @@ import {
   createStore,
   deleteStore,
   deleteTemplate,
-  deleteVersion,
+  renameVersionFile,
   reviewVersion,
   updateNotificationPrefs,
   updateStore,
@@ -255,15 +255,15 @@ export function useDeleteStore() {
   });
 }
 
-export function useDeleteVersion(code: string) {
+export function useRenameVersionFile(code: string) {
   const invalidate = useInvalidateStores();
   return useMutation({
-    mutationFn: (id: string) => deleteVersion(code, id),
-    onSuccess: async () => {
-      notifications.show({ color: "orange", title: "File removed", message: "The uploaded version was permanently removed." });
+    mutationFn: (v: { id: string; fileName: string }) => renameVersionFile(code, v.id, v.fileName),
+    onSuccess: async (version) => {
+      notifications.show({ color: "teal", title: "File renamed", message: `The file is now called ${version.fileName}.` });
       await invalidate(code);
     },
-    onError: () => notifications.show({ color: "red", title: "Could not remove file", message: "The live file must be replaced before it can be removed." }),
+    onError: () => notifications.show({ color: "red", title: "Could not rename", message: "Keep the same .rbxl or .rbxlx extension and try again." }),
   });
 }
 
