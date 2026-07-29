@@ -48,7 +48,7 @@ function CurrentFileCard({
             <Button mt="sm" component="a" href={currentDownloadUrl(code)} leftSection={<IconDownload size={18} />} variant="light" color="violet">
               Download current file
             </Button>
-          ) : <Text size="xs" c="dimmed" mt="sm">Members can view the live-file details, but only this store's owner or a game owner can download it.</Text>}
+          ) : <Text size="xs" c="dimmed" mt="sm">Only this store's owner can download the file.</Text>}
         </Stack>
       ) : (
         <Text c="dimmed" size="sm">No file has been published to the game yet.</Text>
@@ -119,10 +119,7 @@ function RoomCard({ room }: { room: RoomSpec }) {
     <Card withBorder radius="lg" padding="lg">
       <Group gap="sm" mb="sm">
         <ThemeIcon size={38} radius="md" variant="light" color="grape"><IconRuler2 size={22} /></ThemeIcon>
-        <div>
-          <Text fw={700} fz="lg">Your unit</Text>
-          <Text size="xs" c="dimmed">All measurements are in studs.</Text>
-        </div>
+        <Text fw={700} fz="lg">Your unit</Text>
       </Group>
       <RoomDiagram room={room} height={340} />
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt="md">
@@ -161,8 +158,7 @@ function SubmissionProgress({ code, version }: { code: string; version: VersionD
           <div>
             <Text fw={700} fz="lg">Latest submission declined</Text>
             <Text size="sm" c="dimmed">
-              <Text span ff="monospace">{identifier}</Text> was declined and its file was removed from the server —
-              upload a new file to try again.
+              <Text span ff="monospace">{identifier}</Text> was declined, upload a new file to try again.
             </Text>
           </div>
         </Group>
@@ -289,11 +285,7 @@ export function StoreDetailPage() {
 
         {store.canViewRestrictedFiles && (
           <Card withBorder radius="lg" padding="lg">
-            <Divider label={<Text fw={700}>Version history</Text>} labelPosition="left" mb="xs" />
-            <Text size="xs" c="dimmed" mb="md">
-              History covers this calendar year, January to December. Declined and replaced entries from earlier years are
-              removed automatically; the live file and anything still in review always stay.
-            </Text>
+            <Divider label={<Text fw={700}>Version history</Text>} labelPosition="left" mb="md" />
             <VersionTable code={store.code} versions={store.versions} canManage={store.canManage} />
           </Card>
         )}

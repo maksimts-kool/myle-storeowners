@@ -287,7 +287,7 @@ export function AdminPage() {
             <IconUserCheck size={22} />
             <div>
               <Text fw={700} fz="lg">Store applications</Text>
-              <Text size="sm" c="dimmed">Every application across all rounds. Winners are normally confirmed from the election above.</Text>
+              <Text size="sm" c="dimmed">Every application across all rounds.</Text>
             </div>
           </Group>
           <ApplicationsQueue />

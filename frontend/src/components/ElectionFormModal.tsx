@@ -219,7 +219,7 @@ export function ElectionFormModal({
 
         {!isEdit && (
           <Alert color="grape" variant="light">
-            The election opens, closes voting, and computes results on its own. You confirm the winners at the end.
+            The schedule runs on its own — you only confirm the winners at the end.
           </Alert>
         )}
 

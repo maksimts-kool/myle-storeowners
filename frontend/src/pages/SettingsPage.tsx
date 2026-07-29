@@ -54,7 +54,7 @@ function DebugModeCard({ me }: { me: MeResponse }) {
         <Text fw={700} fz="lg">Debug role preview</Text>
       </Group>
       <Text size="sm" c="dimmed" mb="md">
-        Preview the portal as a different role in this browser session. It changes API permissions as well as the interface, but does not change anyone's real assignment.
+        Preview the portal as another role in this browser session. Nobody's real assignment changes.
       </Text>
       <Stack gap="sm">
         <Select
@@ -109,11 +109,10 @@ export function SettingsPage({ me }: { me: MeResponse }) {
         </div>
 
         <Card withBorder radius="lg" padding="lg">
-          <Group gap="sm" mb="xs">
+          <Group gap="sm" mb="md">
             <IconBell size={20} />
             <Text fw={700} fz="lg">Discord notifications</Text>
           </Group>
-          <Text size="sm" c="dimmed" mb="md">Turn off any messages you don't want.</Text>
 
           {isLoading && <Center py="md"><Loader color="grape" size="sm" /></Center>}
           {isError && <Alert color="red">Could not load your notification settings. Please refresh.</Alert>}

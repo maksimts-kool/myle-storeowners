@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, Card, Center, Container, Divider, Group, Loader, SimpleGrid, Stack, Text, Title } from "@mantine/core";
 import { modals } from "@mantine/modals";
-import { IconBuildingStore, IconCheckbox, IconCheck, IconClock, IconInfoCircle, IconTrophy, IconUserCheck } from "@tabler/icons-react";
+import { IconBuildingStore, IconCheckbox, IconCheck, IconClock, IconTrophy, IconUserCheck } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { getElections, type ApplicationStatus, type ElectionStore, type MemberElection } from "../api/client";
 import { useApplyForElection, useWithdrawMyApplication, useUndoElectionVote, useVoteForApplication } from "../api/mutations";
@@ -212,12 +212,6 @@ export function ApplicationsPage() {
           </Title>
           <Text c="dimmed">Apply for one store per election, then vote once for every other store in that round.</Text>
         </div>
-
-        <Alert color="grape" icon={<IconInfoCircle size={19} />} radius="lg">
-          Each election runs to a schedule: applications first, then voting, then the results. Every Bloxlink-verified
-          member gets one application and one vote per store, and cannot vote for the store they applied to. Vote counts
-          are visible to everyone while voting is open.
-        </Alert>
 
         {elections.isLoading && <Center py="xl"><Loader color="grape" /></Center>}
         {elections.isError && <Alert color="red">Could not load store elections. Please refresh.</Alert>}

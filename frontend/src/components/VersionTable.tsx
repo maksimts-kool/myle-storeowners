@@ -43,7 +43,6 @@ export function VersionTable({ code, versions, canManage }: { code: string; vers
       <Table.Td>
         <Text size="sm" truncate maw={220} title={v.fileName}>{v.fileName}</Text>
         <Text size="xs" c="dimmed">{formatBytes(v.fileSize)}</Text>
-        {!v.hasFile && <Text size="xs" c="red.6">File removed from the server</Text>}
       </Table.Td>
       <Table.Td><Text size="sm">{formatDate(v.createdAt)}</Text></Table.Td>
       <Table.Td>
@@ -52,15 +51,12 @@ export function VersionTable({ code, versions, canManage }: { code: string; vers
       </Table.Td>
       <Table.Td>
         <Group gap={6} justify="flex-end" wrap="nowrap">
-          {v.hasFile ? (
+          {/* No file left (declined) — nothing to offer. */}
+          {v.hasFile && (
             <Tooltip label="Download">
               <ActionIcon component="a" href={versionDownloadUrl(code, v.id)} variant="light" color="grape">
                 <IconDownload size={18} />
               </ActionIcon>
-            </Tooltip>
-          ) : (
-            <Tooltip label="This file is no longer on the server">
-              <ActionIcon variant="light" color="gray" disabled><IconDownload size={18} /></ActionIcon>
             </Tooltip>
           )}
           {/* A declined submission is final — nothing can be done with it. */}
@@ -130,8 +126,7 @@ export function VersionTable({ code, versions, canManage }: { code: string; vers
 
       <Modal opened={declineFor !== null} onClose={() => setDeclineFor(null)} title={`Decline ${declineFor ? versionIdentifier(code, declineFor.versionNumber, declineFor.createdAt) : ""}`} centered>
         <Text size="sm" mb="sm">
-          Declining deletes this file from the server for good. The history entry stays, but the submission can't be
-          approved, published or downloaded afterwards — the owner has to upload a new file.
+          This deletes the file for good — the owner has to upload a new one.
         </Text>
         <Textarea
           label="Reason (sent to the owner)"

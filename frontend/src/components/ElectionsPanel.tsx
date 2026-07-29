@@ -141,7 +141,6 @@ function ElectionRow({ election, onEdit }: { election: AdminElection; onEdit: (e
           {election.status === "TALLYING" && (
             <Alert color="orange" variant="light">
               Voting is over. Confirm a winner for each store — the leader is highlighted — then close the election.
-              Stores you leave unassigned go back to the status they had before.
             </Alert>
           )}
 
