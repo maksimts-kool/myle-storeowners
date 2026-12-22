@@ -2,44 +2,36 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { RouteDeps } from "../deps.js";
 
-/** The user-facing notification preference flags (all default to on). */
-export interface NotificationPrefs {
-  submissionReceived: boolean;
-  reviewNeeded: boolean;
-  submissionApproved: boolean;
-  submissionDeclined: boolean;
-  submissionPublished: boolean;
-  applicationApplied: boolean;
-  applicationSelected: boolean;
-  applicationNotSelected: boolean;
-  applicationRemoved: boolean;
-}
-
-const DEFAULT_PREFS: NotificationPrefs = {
-  submissionReceived: true,
-  reviewNeeded: true,
-  submissionApproved: true,
-  submissionDeclined: true,
-  submissionPublished: true,
-  applicationApplied: true,
-  applicationSelected: true,
-  applicationNotSelected: true,
-  applicationRemoved: true,
-};
-
+/** The user-facing notification switches. All are on until someone turns them off. */
 const prefsSchema = z
   .object({
     submissionReceived: z.boolean(),
-    reviewNeeded: z.boolean(),
     submissionApproved: z.boolean(),
     submissionDeclined: z.boolean(),
     submissionPublished: z.boolean(),
-    applicationApplied: z.boolean(),
-    applicationSelected: z.boolean(),
-    applicationNotSelected: z.boolean(),
-    applicationRemoved: z.boolean(),
+    storeAssigned: z.boolean(),
+    storeRemoved: z.boolean(),
+    nameApproved: z.boolean(),
+    nameDeclined: z.boolean(),
+    reviewNeeded: z.boolean(),
+    nameReviewNeeded: z.boolean(),
   })
   .partial();
+
+export type NotificationPrefs = Record<keyof z.infer<typeof prefsSchema>, boolean>;
+
+const DEFAULT_PREFS: NotificationPrefs = {
+  submissionReceived: true,
+  submissionApproved: true,
+  submissionDeclined: true,
+  submissionPublished: true,
+  storeAssigned: true,
+  storeRemoved: true,
+  nameApproved: true,
+  nameDeclined: true,
+  reviewNeeded: true,
+  nameReviewNeeded: true,
+};
 
 export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const { db } = deps;

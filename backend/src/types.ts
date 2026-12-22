@@ -1,5 +1,6 @@
 import "@fastify/jwt";
 import type { preHandlerHookHandler } from "fastify";
+import type { Access } from "./services/access.js";
 
 /** The signed session payload stored in the httpOnly cookie. */
 export interface SessionUser {
@@ -29,9 +30,11 @@ declare module "fastify" {
     requireAdmin: preHandlerHookHandler;
     /** Like requireAdmin, but honours a lower debug-role preview. */
     requireEffectiveAdmin: preHandlerHookHandler;
-    /** Returns true when the Discord user ID is configured as a game owner. */
-    isAdmin(discordId: string): boolean;
     /** Whether role-preview debugging is enabled for this local portal instance. */
     localDebugModeEnabled: boolean;
+  }
+  interface FastifyRequest {
+    /** The session user's role and the permissions in force. Set by the guards above. */
+    access: Access;
   }
 }

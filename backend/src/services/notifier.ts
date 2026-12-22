@@ -1,266 +1,432 @@
 import type { FastifyBaseLogger } from "fastify";
-import type { Store, StoreApplication, StoreVersion } from "@prisma/client";
-import type { Config } from "../config.js";
+import type { NotificationLog, Prisma, ShopNameProposal, Store, StoreVersion } from "@prisma/client";
+import { localDebugModeEnabled, type Config } from "../config.js";
 import type { prisma as database } from "../db.js";
+import { gameOwnerIds } from "./access.js";
+import type { RobloxIdentityService } from "./roblox-identity.js";
+import { versionLabel } from "./store-service.js";
 
 type Db = typeof database;
 
-/** A single notification kind. Add new kinds here as the workflow grows. */
-export type NotificationKind =
-  | "submission_received"
-  | "review_needed"
-  | "submission_approved"
-  | "submission_declined"
-  | "submission_published"
-  | "application_applied"
-  | "application_selected"
-  | "application_not_selected"
-  | "application_removed";
-
-/** Maps each kind to the per-user opt-out column on NotificationPreference. */
+/** Maps each kind of DM to the per-user switch on NotificationPreference. */
 export const PREFERENCE_FIELD = {
   submission_received: "submissionReceived",
-  review_needed: "reviewNeeded",
   submission_approved: "submissionApproved",
   submission_declined: "submissionDeclined",
   submission_published: "submissionPublished",
-  application_applied: "applicationApplied",
-  application_selected: "applicationSelected",
-  application_not_selected: "applicationNotSelected",
-  application_removed: "applicationRemoved",
-} as const satisfies Record<NotificationKind, string>;
+  store_assigned: "storeAssigned",
+  store_removed: "storeRemoved",
+  name_approved: "nameApproved",
+  name_declined: "nameDeclined",
+  review_needed: "reviewNeeded",
+  name_review_needed: "nameReviewNeeded",
+} as const;
+
+export type NotificationKind = keyof typeof PREFERENCE_FIELD;
+
+export interface NotificationField {
+  name: string;
+  value: string;
+  inline?: boolean;
+}
 
 interface NotifyInput {
   discordId: string;
   kind: NotificationKind;
+  storeCode: string;
+  versionLabel?: string;
   title: string;
+  /** What happened, then what to do next. */
   message: string;
-  /** Resolve this uploader's Roblox username in the bot before sending. */
-  uploaderDiscordId?: string;
-  storeCode?: string;
-  color?: number;
-  url?: string;
+  fields?: NotificationField[];
+  /** Page in the portal the DM is about, e.g. "/stores/A1". */
+  path: string;
+  recipientName?: string | null;
 }
 
-const COLORS = {
-  received: 0x3b82f6, // blue
-  review: 0xf59e0b, // amber
-  approved: 0x22c55e, // green
-  declined: 0xef4444, // red
-  published: 0x8b5cf6, // violet
-  application: 0x3b82f6, // blue
-  selected: 0x22c55e, // green
-  removed: 0xef4444, // red
-} as const;
+// Same meaning as the status colours in the portal.
+const COLORS = { waiting: 0xf5a524, good: 0x1fa971, bad: 0xd9364f, live: 0x0fa3c7, info: 0x5b6b8c } as const;
+
+const KIND_COLOR: Record<NotificationKind, number> = {
+  submission_received: COLORS.info,
+  submission_approved: COLORS.good,
+  submission_declined: COLORS.bad,
+  submission_published: COLORS.live,
+  store_assigned: COLORS.good,
+  store_removed: COLORS.info,
+  name_approved: COLORS.good,
+  name_declined: COLORS.bad,
+  review_needed: COLORS.waiting,
+  name_review_needed: COLORS.waiting,
+};
+
+/** Waits before each retry. After the last one the DM is marked failed. */
+const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** Text a member typed, shown as typed instead of as Discord formatting. */
+const plain = (text: string, max = 200) => clip(text, max).replace(/[\\*_~`|>[\]]/g, "\\$&");
+
+type Delivery =
+  | { ok: true; recipientName?: string }
+  | { ok: false; detail: string; retry: boolean; recipientName?: string };
 
 /**
- * Sends Discord DMs by calling the bot's authenticated `/internal/notify`
- * endpoint. The bot owns the persistent Discord gateway connection, so the
- * site never logs in a second client. Delivery failures are logged and never
- * block the store state change that triggered them.
+ * Discord DMs, sent through the bot's authenticated `/internal/notify` endpoint.
+ *
+ * Every DM is first written to NotificationLog and sent from there in the
+ * background. The request that caused it never waits for Discord, a restart
+ * does not lose it, and the log always holds the exact text.
  */
 export class Notifier {
+  private timer: NodeJS.Timeout | null = null;
+  private draining: Promise<void> | null = null;
+  private stopped = false;
+
   constructor(
     private readonly db: Db,
     private readonly config: Config,
     private readonly log: FastifyBaseLogger,
+    private readonly identity: RobloxIdentityService,
   ) {}
 
   private get enabled(): boolean {
     return Boolean(this.config.BOT_NOTIFY_URL && this.config.BOT_NOTIFY_SECRET);
   }
 
-  /** Whether the recipient still wants this kind of DM (defaults to yes). */
-  private async wantsNotification(discordId: string, kind: NotificationKind): Promise<boolean> {
-    try {
-      const pref = await this.db.notificationPreference.findUnique({ where: { discordId } });
-      return pref ? pref[PREFERENCE_FIELD[kind]] : true;
-    } catch (error) {
-      // Never let a preference lookup block a notification.
-      this.log.error({ error }, "Failed to read notification preferences; sending anyway");
-      return true;
+  // --- Sending ---------------------------------------------------------------
+
+  async start(intervalMs = 15_000): Promise<void> {
+    // A row left SENDING was cut off by a restart. Sending it twice is better
+    // than not at all.
+    await this.db.notificationLog.updateMany({ where: { status: "SENDING" }, data: { status: "QUEUED" } })
+      .catch((error: unknown) => this.log.error({ error }, "Could not requeue interrupted notifications"));
+    this.timer = setInterval(() => void this.drain(), intervalMs);
+    this.timer.unref?.();
+    void this.drain();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    await this.draining;
+  }
+
+  /** Sends everything that is due, oldest first, one at a time. */
+  drain(): Promise<void> {
+    this.draining ??= this.sendDue()
+      .catch((error: unknown) => this.log.error({ error }, "Notification queue pass failed"))
+      .finally(() => { this.draining = null; });
+    return this.draining;
+  }
+
+  private async sendDue(): Promise<void> {
+    while (!this.stopped) {
+      const next = await this.db.notificationLog.findFirst({
+        where: { status: "QUEUED", nextAttemptAt: { lte: new Date() } },
+        orderBy: { createdAt: "asc" },
+      });
+      if (!next) return;
+      await this.db.notificationLog.update({
+        where: { id: next.id },
+        data: { status: "SENDING", attempts: { increment: 1 } },
+      });
+      await this.settle(next, await this.deliver(next));
     }
   }
 
-  private async send(input: NotifyInput): Promise<void> {
-    if (!(await this.wantsNotification(input.discordId, input.kind))) {
-      return; // recipient opted out of this kind
-    }
-    if (!this.enabled) {
-      this.log.warn({ kind: input.kind }, "Notifications disabled (BOT_NOTIFY_URL unset); skipping DM");
-      await this.record(input, false, "notifications_disabled");
+  private async settle(row: NotificationLog, result: Delivery): Promise<void> {
+    const recipient = result.recipientName ? { recipientName: result.recipientName } : {};
+    if (result.ok) {
+      await this.db.notificationLog.update({
+        where: { id: row.id },
+        data: { status: "SENT", sentAt: new Date(), detail: null, ...recipient },
+      });
       return;
     }
+    const delay = result.retry ? RETRY_DELAYS_MS[row.attempts] : undefined;
+    this.log.warn({ kind: row.kind, detail: result.detail, willRetry: delay !== undefined }, "Could not deliver a notification");
+    await this.db.notificationLog.update({
+      where: { id: row.id },
+      data: {
+        detail: result.detail,
+        ...recipient,
+        ...(delay !== undefined
+          ? { status: "QUEUED", nextAttemptAt: new Date(Date.now() + delay) }
+          : { status: "FAILED" }),
+      },
+    });
+  }
+
+  private async deliver(row: NotificationLog): Promise<Delivery> {
+    if (!this.enabled) return { ok: false, detail: "notifications_disabled", retry: false };
+    let response: Response;
     try {
-      const response = await fetch(this.config.BOT_NOTIFY_URL, {
+      response = await fetch(this.config.BOT_NOTIFY_URL, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.config.BOT_NOTIFY_SECRET}`,
-        },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.config.BOT_NOTIFY_SECRET}` },
         body: JSON.stringify({
-          discordId: input.discordId,
-          title: input.title,
-          message: input.message,
-          ...(input.uploaderDiscordId ? { uploaderDiscordId: input.uploaderDiscordId } : {}),
-          ...(input.color !== undefined ? { color: input.color } : {}),
-          ...(input.url ? { url: input.url } : {}),
+          discordId: row.discordId,
+          title: row.title,
+          message: row.message,
+          ...(Array.isArray(row.fields) && row.fields.length > 0 ? { fields: row.fields } : {}),
+          ...(row.color !== null ? { color: row.color } : {}),
+          ...(row.url ? { url: row.url, buttonLabel: "Open in portal" } : {}),
         }),
         signal: AbortSignal.timeout(10_000),
       });
-      const ok = response.ok;
-      await this.record(input, ok, ok ? null : `bot_status_${response.status}`);
-      if (!ok) this.log.warn({ kind: input.kind, status: response.status }, "Bot notify endpoint returned an error");
     } catch (error) {
-      const detail = error instanceof Error ? error.name : "unknown_error";
-      this.log.warn({ kind: input.kind, detail }, "Bot notify request failed");
-      await this.record(input, false, detail);
+      // After a timeout the DM may well have arrived, so it is not sent again
+      // on its own; a game owner can decide to.
+      return error instanceof Error && error.name === "TimeoutError"
+        ? { ok: false, detail: "bot_timeout", retry: false }
+        : { ok: false, detail: "bot_unreachable", retry: true };
     }
+    const body = await response.json().catch(() => ({})) as { error?: unknown; recipientName?: unknown };
+    const recipient = typeof body.recipientName === "string" ? { recipientName: body.recipientName } : {};
+    if (response.ok) return { ok: true, ...recipient };
+    return {
+      ok: false,
+      detail: typeof body.error === "string" ? body.error : `bot_status_${response.status}`,
+      retry: response.status === 429 || response.status >= 500,
+      ...recipient,
+    };
   }
 
-  private async record(input: NotifyInput, success: boolean, detail: string | null): Promise<void> {
-    try {
-      await this.db.notificationLog.create({
+  // --- Queueing --------------------------------------------------------------
+
+  /** Whether the recipient still wants this kind of DM (defaults to yes). */
+  private async wants(discordId: string, kind: NotificationKind): Promise<boolean> {
+    const pref = await this.db.notificationPreference.findUnique({ where: { discordId } });
+    return pref ? pref[PREFERENCE_FIELD[kind]] : true;
+  }
+
+  /** The last name this person's DMs were logged under. */
+  private async lastKnownName(discordId: string): Promise<string | null> {
+    const row = await this.db.notificationLog.findFirst({
+      where: { discordId, recipientName: { not: null } },
+      orderBy: { createdAt: "desc" },
+      select: { recipientName: true },
+    });
+    return row?.recipientName ?? null;
+  }
+
+  private linkTo(path: string): string | null {
+    // Discord refuses links to localhost, and would refuse the DM with them.
+    if (localDebugModeEnabled(this.config)) return null;
+    return `${this.config.PUBLIC_BASE_URL.replace(/\/+$/, "")}${path}`;
+  }
+
+  /** Best-effort by contract: a DM must never fail the action behind it. */
+  private async queue(inputs: NotifyInput[]): Promise<void> {
+    for (const input of inputs) {
+      try {
+        const wanted = await this.wants(input.discordId, input.kind);
+        await this.db.notificationLog.create({
+          data: {
+            discordId: input.discordId,
+            recipientName: input.recipientName ?? await this.lastKnownName(input.discordId),
+            kind: input.kind,
+            storeCode: input.storeCode,
+            versionLabel: input.versionLabel ?? null,
+            status: wanted ? "QUEUED" : "SKIPPED",
+            detail: wanted ? null : "turned_off",
+            title: clip(input.title, 256),
+            message: clip(input.message, 2000),
+            ...(input.fields ? { fields: input.fields as unknown as Prisma.InputJsonValue } : {}),
+            color: KIND_COLOR[input.kind],
+            url: this.linkTo(input.path),
+          },
+        });
+      } catch (error) {
+        this.log.error({ kind: input.kind, error }, "Could not queue a notification");
+      }
+    }
+    void this.drain();
+  }
+
+  /**
+   * Sends a failed DM again as a new entry, so the log keeps both. Returns null
+   * when it cannot be: not failed, already sent again, or from before the text
+   * was saved.
+   */
+  async resend(id: string): Promise<NotificationLog | null> {
+    const copy = await this.db.$transaction(async (tx) => {
+      const claimed = await tx.notificationLog.updateMany({
+        where: { id, status: "FAILED", resentAt: null, title: { not: null } },
+        data: { resentAt: new Date() },
+      });
+      if (claimed.count === 0) return null;
+      const row = await tx.notificationLog.findUniqueOrThrow({ where: { id } });
+      return tx.notificationLog.create({
         data: {
-          discordId: input.discordId,
-          kind: input.kind,
-          success,
-          ...(input.storeCode ? { storeCode: input.storeCode } : {}),
-          ...(detail ? { detail } : {}),
+          discordId: row.discordId,
+          recipientName: row.recipientName,
+          kind: row.kind,
+          storeCode: row.storeCode,
+          versionLabel: row.versionLabel,
+          title: row.title,
+          message: row.message,
+          ...(row.fields !== null ? { fields: row.fields as Prisma.InputJsonValue } : {}),
+          color: row.color,
+          url: row.url,
         },
       });
-    } catch (error) {
-      this.log.error({ error }, "Failed to persist notification log entry");
-    }
-  }
-
-  private storeLabel(store: Store): string {
-    return store.displayName || `Store ${store.code}`;
-  }
-
-  /** Public store-file version identifier, e.g. A1.001.260718. */
-  private versionLabel(store: Store, version: StoreVersion): string {
-    const date = version.createdAt;
-    const yy = String(date.getFullYear()).slice(-2);
-    const mm = String(date.getMonth() + 1).padStart(2, "0");
-    const dd = String(date.getDate()).padStart(2, "0");
-    return `${store.code}.${String(version.versionNumber).padStart(3, "0")}.${yy}${mm}${dd}`;
-  }
-
-  /** DM the uploader that their submission was received and is awaiting review. */
-  async submissionReceived(store: Store, version: StoreVersion): Promise<void> {
-    const versionLabel = this.versionLabel(store, version);
-    await this.send({
-      discordId: version.uploadedByDiscordId,
-      kind: "submission_received",
-      storeCode: store.code,
-      color: COLORS.received,
-      title: `📥 Upload received — ${versionLabel}`,
-      message: `Your new file **${versionLabel}** for **${this.storeLabel(store)}** was received and is now waiting for review.`,
     });
+    if (copy) void this.drain();
+    return copy;
   }
 
-  /** DM every game owner that a new submission needs review. */
-  async reviewNeeded(store: Store, version: StoreVersion): Promise<void> {
-    const versionLabel = this.versionLabel(store, version);
-    for (const adminId of this.config.ADMIN_DISCORD_IDS) {
-      await this.send({
-        discordId: adminId,
+  // --- The DMs ---------------------------------------------------------------
+
+  private storeName(store: Store): string {
+    return store.displayName === `Store ${store.code}` ? store.code : `${store.code} · ${plain(store.displayName)}`;
+  }
+
+  private aboutVersion(store: Store, version: StoreVersion): NotificationField[] {
+    return [
+      { name: "Store", value: this.storeName(store), inline: true },
+      { name: "Version", value: versionLabel(store.code, version.versionNumber), inline: true },
+      { name: "File", value: plain(version.fileName) },
+    ];
+  }
+
+  private toUploader(
+    kind: NotificationKind,
+    store: Store,
+    version: StoreVersion,
+    text: { title: string; message: string; extra?: NotificationField[] },
+  ): NotifyInput {
+    return {
+      discordId: version.uploadedByDiscordId,
+      recipientName: version.uploadedByName,
+      kind,
+      storeCode: store.code,
+      versionLabel: versionLabel(store.code, version.versionNumber),
+      title: text.title,
+      message: text.message,
+      fields: [...this.aboutVersion(store, version), ...(text.extra ?? [])],
+      path: `/stores/${encodeURIComponent(store.code)}`,
+    };
+  }
+
+  private async toGameOwners(input: Omit<NotifyInput, "discordId" | "recipientName" | "path">): Promise<NotifyInput[]> {
+    return (await gameOwnerIds(this.db, this.config)).map((discordId) => ({ ...input, discordId, path: "/admin/review" }));
+  }
+
+  /** A new file came in: confirm it to the uploader, ask the game owners to review. */
+  async submissionReceived(store: Store, version: StoreVersion): Promise<void> {
+    const label = versionLabel(store.code, version.versionNumber);
+    await this.queue([this.toUploader("submission_received", store, version, {
+      title: `${label} is waiting for review`,
+      message: "Your file arrived. A game owner checks it next, so there is nothing you need to do.",
+    })]);
+    // The name is looked up after the response: it can take the bot seconds.
+    void (async () => {
+      const name = await this.identity.usernameForDiscord(version.uploadedByDiscordId) ?? version.uploadedByName;
+      const uploader = name ? plain(name) : "A store owner";
+      await this.queue(await this.toGameOwners({
         kind: "review_needed",
         storeCode: store.code,
-        color: COLORS.review,
-        title: `🛎️ Review needed — ${versionLabel}`,
-        message: `{{uploader}} uploaded **${versionLabel}** for **${this.storeLabel(store)}**. Download and review it on the portal.`,
-        uploaderDiscordId: version.uploadedByDiscordId,
-      });
-    }
+        versionLabel: label,
+        title: `${label} needs your review`,
+        message: `${uploader} uploaded a new file. Download it, then publish, approve or decline it.`,
+        fields: [
+          ...this.aboutVersion(store, version),
+          { name: "Uploaded by", value: uploader },
+          ...(version.note ? [{ name: "Note", value: plain(version.note, 500) }] : []),
+        ],
+      }));
+    })().catch((error: unknown) => this.log.error({ error }, "Could not notify the game owners"));
   }
 
-  /** DM the uploader that their submission was approved. */
   async submissionApproved(store: Store, version: StoreVersion): Promise<void> {
-    const versionLabel = this.versionLabel(store, version);
-    await this.send({
-      discordId: version.uploadedByDiscordId,
-      kind: "submission_approved",
-      storeCode: store.code,
-      color: COLORS.approved,
-      title: `✅ Approved — ${versionLabel}`,
-      message: `**${versionLabel}** for **${this.storeLabel(store)}** was approved and is queued to be published to the game.`,
-    });
+    await this.queue([this.toUploader("submission_approved", store, version, {
+      title: `${versionLabel(store.code, version.versionNumber)} was approved`,
+      message: "A game owner puts it in the game next. You'll get another message when it is live.",
+    })]);
   }
 
-  /** DM the uploader that their submission was declined, with the reason. */
-  async submissionDeclined(store: Store, version: StoreVersion, reason: string | null): Promise<void> {
-    const versionLabel = this.versionLabel(store, version);
-    const tail = reason ? `\n\nReason: ${reason}` : "";
-    await this.send({
-      discordId: version.uploadedByDiscordId,
-      kind: "submission_declined",
-      storeCode: store.code,
-      color: COLORS.declined,
-      title: `❌ Declined — ${versionLabel}`,
-      message: `**${versionLabel}** for **${this.storeLabel(store)}** was declined.${tail}`,
-    });
+  async submissionDeclined(store: Store, version: StoreVersion): Promise<void> {
+    await this.queue([this.toUploader("submission_declined", store, version, {
+      title: `${versionLabel(store.code, version.versionNumber)} was declined`,
+      message: version.reviewNote
+        ? "The file was deleted. Fix what's listed below, then upload a new one."
+        : "The file was deleted. No reason was given, so ask a game owner what to change before you upload a new one.",
+      ...(version.reviewNote ? { extra: [{ name: "Reason", value: clip(version.reviewNote, 1024) }] } : {}),
+    })]);
   }
 
-  /** DM the uploader that their submission is now live in the game. */
   async submissionPublished(store: Store, version: StoreVersion): Promise<void> {
-    const versionLabel = this.versionLabel(store, version);
-    await this.send({
-      discordId: version.uploadedByDiscordId,
-      kind: "submission_published",
-      storeCode: store.code,
-      color: COLORS.published,
-      title: `🚀 Published — ${versionLabel}`,
-      message: `**${versionLabel}** for **${this.storeLabel(store)}** is now live in the game. 🎉`,
-    });
+    await this.queue([this.toUploader("submission_published", store, version, {
+      title: `${versionLabel(store.code, version.versionNumber)} is live in the game`,
+      message: "Your build is in the mall now. Upload a new file whenever you want to change it.",
+    })]);
   }
 
-  /** Confirm that a member's one-time election application was recorded. */
-  async applicationApplied(store: Store, application: StoreApplication): Promise<void> {
-    await this.send({
-      discordId: application.applicantDiscordId,
-      kind: "application_applied",
-      storeCode: store.code,
-      color: COLORS.application,
-      title: `🗳️ Application received — ${store.code}`,
-      message: `Your application to manage **${this.storeLabel(store)}** was received. You can vote in every store election while applications are open.`,
-    });
+  /** Tells the previous and the new owner about a handover. */
+  async ownerChanged(
+    store: Store,
+    previous: { discordId: string; name: string | null } | null,
+    next: { discordId: string; name: string | null } | null,
+  ): Promise<void> {
+    const about = [{ name: "Store", value: this.storeName(store), inline: true }];
+    await this.queue([
+      ...(previous ? [{
+        discordId: previous.discordId,
+        recipientName: previous.name,
+        kind: "store_removed" as const,
+        storeCode: store.code,
+        title: `You no longer manage store ${store.code}`,
+        message: "You can't upload to it or download its files any more. If this looks wrong, ask a game owner.",
+        fields: about,
+        path: "/stores",
+      }] : []),
+      ...(next ? [{
+        discordId: next.discordId,
+        recipientName: next.name,
+        kind: "store_assigned" as const,
+        storeCode: store.code,
+        title: `Store ${store.code} is yours`,
+        message: "Download the template, build your store, and upload it in the portal. You can suggest a shop name there too.",
+        fields: about,
+        path: `/stores/${encodeURIComponent(store.code)}`,
+      }] : []),
+    ]);
   }
 
-  /** Tell the winning candidate that the store is now assigned to them. */
-  async applicationSelected(store: Store, application: StoreApplication): Promise<void> {
-    await this.send({
-      discordId: application.applicantDiscordId,
-      kind: "application_selected",
+  async nameProposed(store: Store, proposal: ShopNameProposal): Promise<void> {
+    await this.queue(await this.toGameOwners({
+      kind: "name_review_needed",
       storeCode: store.code,
-      color: COLORS.selected,
-      title: `✅ Selected — ${store.code}`,
-      message: `You were selected to manage **${this.storeLabel(store)}**. The store is now assigned to you in the portal.`,
-    });
+      title: `New shop name for ${store.code}`,
+      message: "The owner suggested a shop name. Approve or decline it in the review queue.",
+      fields: [
+        { name: "Suggested name", value: plain(proposal.name) },
+        { name: "Store", value: this.storeName(store), inline: true },
+        ...(proposal.proposedByName ? [{ name: "Suggested by", value: plain(proposal.proposedByName), inline: true }] : []),
+      ],
+    }));
   }
 
-  /** Tell a candidate they were not selected for this store. */
-  async applicationNotSelected(store: Store, application: StoreApplication): Promise<void> {
-    await this.send({
-      discordId: application.applicantDiscordId,
-      kind: "application_not_selected",
+  async nameReviewed(store: Store, proposal: ShopNameProposal): Promise<void> {
+    const approved = proposal.status === "APPROVED";
+    await this.queue([{
+      discordId: proposal.proposedByDiscordId,
+      recipientName: proposal.proposedByName,
+      kind: approved ? "name_approved" : "name_declined",
       storeCode: store.code,
-      color: COLORS.removed,
-      title: `Not selected — ${store.code}`,
-      message: `You were not selected to manage **${this.storeLabel(store)}**. You can still vote in store elections.`,
-    });
-  }
-
-  /** Tell a candidate that a game owner removed their application. */
-  async applicationRemoved(store: Store, application: StoreApplication): Promise<void> {
-    await this.send({
-      discordId: application.applicantDiscordId,
-      kind: "application_removed",
-      storeCode: store.code,
-      color: COLORS.removed,
-      title: `Removed from election — ${store.code}`,
-      message: `Your application for **${this.storeLabel(store)}** was removed from the election. You can still vote in store elections.`,
-    });
+      title: approved ? `Your shop name for ${store.code} was approved` : `Your shop name for ${store.code} was declined`,
+      message: approved
+        ? "Everyone sees it on the mall map now."
+        : "The current name stays. You can suggest a different one in the portal.",
+      fields: [
+        { name: "Shop name", value: plain(proposal.name) },
+        { name: "Store", value: store.code, inline: true },
+        ...(!approved && proposal.reviewNote ? [{ name: "Reason", value: clip(proposal.reviewNote, 1024) }] : []),
+      ],
+      path: `/stores/${encodeURIComponent(store.code)}`,
+    }]);
   }
 }

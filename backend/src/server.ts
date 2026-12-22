@@ -12,10 +12,9 @@ import { registerAuthRoutes } from "./routes/auth.js";
 import { registerStoreRoutes } from "./routes/stores.js";
 import { registerAdminRoutes } from "./routes/admin.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
-import { registerAdminApplicationRoutes, registerApplicationRoutes } from "./routes/applications.js";
-import { registerAdminElectionRoutes } from "./routes/elections.js";
-import { adoptLegacyElection, startElectionScheduler } from "./services/election-service.js";
-import { startHistoryRetention } from "./services/retention.js";
+import { registerPeopleRoutes } from "./routes/people.js";
+import { registerNotificationRoutes } from "./routes/notifications.js";
+import { startRetention } from "./services/retention.js";
 import { registerDebugRoutes } from "./routes/debug.js";
 
 function errorType(error: unknown): string {
@@ -34,10 +33,10 @@ export async function buildServer(config: Config, prisma: typeof database): Prom
 
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
   await app.register(multipart, { limits: { fileSize: config.MAX_UPLOAD_BYTES, files: 1, fields: 10 } });
-  await registerAuth(app, config);
+  await registerAuth(app, config, prisma);
 
-  const notifier = new Notifier(prisma, config, app.log);
   const robloxIdentity = new RobloxIdentityService(config, app.log);
+  const notifier = new Notifier(prisma, config, app.log, robloxIdentity);
   const deps = { config, db: prisma, notifier, robloxIdentity };
 
   app.get("/health", async () => ({ status: "ok" }));
@@ -55,22 +54,16 @@ export async function buildServer(config: Config, prisma: typeof database): Prom
   registerDebugRoutes(app, deps);
   registerStoreRoutes(app, deps);
   registerAdminRoutes(app, deps);
-  registerApplicationRoutes(app, deps);
-  registerAdminApplicationRoutes(app, deps);
-  registerAdminElectionRoutes(app, deps);
+  registerPeopleRoutes(app, deps);
+  registerNotificationRoutes(app, deps);
   registerSettingsRoutes(app, deps);
 
-  // Elections move across their own windows without an admin touching them.
-  await adoptLegacyElection(prisma, app.log).catch((error: unknown) => {
-    app.log.error({ operation: "election_adopt", error }, "Could not adopt legacy election stores");
-  });
-  const stopScheduler = startElectionScheduler(prisma, app.log);
-  // Version history only covers the current calendar year; older finished
-  // entries and their files are dropped without an admin touching anything.
-  const stopRetention = startHistoryRetention(prisma, app.log);
+  // Sends queued DMs, including any left over from before a restart.
+  await notifier.start();
+  const stopRetention = startRetention(prisma, config, app.log);
   app.addHook("onClose", async () => {
-    stopScheduler();
     stopRetention();
+    await notifier.stop();
   });
 
   app.setErrorHandler((error: unknown, request, reply) => {
@@ -78,7 +71,11 @@ export async function buildServer(config: Config, prisma: typeof database): Prom
       return reply.code(error.statusCode).send({ error: error.code, message: error.message });
     }
     if (error instanceof ZodError) {
-      return reply.code(400).send({ error: "invalid_payload", details: error.flatten() });
+      return reply.code(400).send({
+        error: "invalid_payload",
+        message: error.issues[0]?.message ?? "Some of the details are not valid",
+        details: error.issues,
+      });
     }
     const err = error as { statusCode?: number; code?: string; message?: string };
     if (err.code === "FST_REQ_FILE_TOO_LARGE") {

@@ -5,6 +5,8 @@ import type { RouteDeps } from "../deps.js";
 import { sessionCookieOptions, SESSION_COOKIE } from "../auth/plugin.js";
 import { activeDebugRole } from "../auth/plugin.js";
 import { buildAuthorizeUrl, exchangeCode, fetchDiscordUser } from "../auth/oauth.js";
+import { HttpError } from "../lib/errors.js";
+import { isGameOwner, loadAccess } from "../services/access.js";
 import type { SessionUser } from "../types.js";
 
 const STATE_COOKIE = "oauth_state";
@@ -49,9 +51,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
         const accessToken = await exchangeCode(config, code);
         const profile = await fetchDiscordUser(accessToken);
         // Game owners always retain emergency access. Everyone else must be a
-        // current Bloxlink-verified member, whether they own a store, are
-        // applying for one, or are voting as a member.
-        const isAllowed = app.isAdmin(profile.id)
+        // current Bloxlink-verified member, store owner or not.
+        const isAllowed = await isGameOwner(db, config, profile.id)
           || await robloxIdentity.verifiedMemberForDiscord(profile.id) !== null;
         if (!isAllowed) return failure("not_verified");
         const payload: SessionUser = {
@@ -65,6 +66,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
         return reply.redirect(`${config.PUBLIC_BASE_URL}/`);
       } catch (error) {
         request.log.warn({ error }, "OAuth callback failed");
+        if (error instanceof HttpError && error.code === "bot_unavailable") return failure("bot_unavailable");
         return failure("login_failed");
       }
     },
@@ -83,7 +85,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       return { authenticated: false };
     }
 
-    const isAdmin = app.isAdmin(user.sub);
+    request.access = await loadAccess(db, config, user.sub);
+    const isAdmin = request.access.isGameOwner;
     const debugRole = activeDebugRole(app, request);
     const owned = debugRole === "STORE_OWNER"
       ? user.debugStoreCode ? [{ code: user.debugStoreCode }] : []

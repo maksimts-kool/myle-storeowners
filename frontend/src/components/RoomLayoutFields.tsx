@@ -1,5 +1,5 @@
 import {
-  ActionIcon, Badge, Button, Card, Divider, Group, NumberInput, Paper, Select, Stack, Switch, Text,
+  ActionIcon, Button, Card, Divider, Group, NumberInput, Paper, Select, Stack, Switch, Text,
 } from "@mantine/core";
 import { IconPlus, IconTrash, IconWindow } from "@tabler/icons-react";
 import { RoomDiagram, studs } from "./RoomDiagram";
@@ -54,7 +54,7 @@ export function RoomLayoutFields({
             <Text fw={700} size="sm">Room layout</Text>
             <Text size="xs" c="dimmed">Show the owner a diagram of their unit.</Text>
           </div>
-          <Switch checked={false} onChange={() => onChange(defaultRoom())} aria-label="Add a room layout" />
+          <Switch checked={false} onChange={() => onChange(defaultRoom())} aria-label="Room layout" />
         </Group>
       </Card>
     );
@@ -75,13 +75,13 @@ export function RoomLayoutFields({
         <div>
           <Group gap={8}>
             <Text fw={700} size="sm">Room layout</Text>
-            <Badge size="xs" variant="light" color="grape">{shapeLabel(room)}</Badge>
+            <Text size="xs" c="dimmed">{shapeLabel(room)}</Text>
           </Group>
           <Text size="xs" c="dimmed">
-            {studs(room.width)} × {studs(room.depth)} studs · {floorArea(room).toLocaleString()} studs² floor
+            {studs(room.width)} × {studs(room.depth)} studs, {floorArea(room).toLocaleString()} studs² floor
           </Text>
         </div>
-        <Switch checked onChange={() => onChange(null)} aria-label="Remove the room layout" />
+        <Switch checked onChange={() => onChange(null)} aria-label="Room layout" />
       </Group>
 
       <Stack gap="sm">

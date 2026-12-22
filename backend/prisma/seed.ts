@@ -1,44 +1,36 @@
-import { PrismaClient, StoreStatus } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 
-// Initial mall layout. A* stores are on floor 1, B* stores are on floor 2.
-// A4 is currently closed. Seeding is idempotent and only creates a store when
-// its code does not already exist, so admin deletions are never undone.
-const INITIAL_STORES: Array<{ code: string; floor: number; status: StoreStatus }> = [
-  { code: "A1", floor: 1, status: "OPEN" },
-  { code: "A2", floor: 1, status: "OPEN" },
-  { code: "A3", floor: 1, status: "OPEN" },
-  { code: "A4", floor: 1, status: "CLOSED" },
-  { code: "A5", floor: 1, status: "OPEN" },
-  { code: "B1", floor: 2, status: "OPEN" },
-  { code: "B2", floor: 2, status: "OPEN" },
-  { code: "B3", floor: 2, status: "OPEN" },
-  { code: "B4", floor: 2, status: "ELECTION" },
-  { code: "B5", floor: 2, status: "ELECTION" },
-  { code: "B6", floor: 2, status: "ELECTION" },
+// The units of the mall as built in the game. A* is floor 1, B* is floor 2; A4
+// is the cargo bay and A6 the game owner's own store, so neither is listed.
+const INITIAL_STORES: Array<{ code: string; floor: number }> = [
+  { code: "A1", floor: 1 },
+  { code: "A2", floor: 1 },
+  { code: "A3", floor: 1 },
+  { code: "A5", floor: 1 },
+  { code: "B1", floor: 2 },
+  { code: "B2", floor: 2 },
+  { code: "B3", floor: 2 },
+  { code: "B4", floor: 2 },
+  { code: "B5", floor: 2 },
+  { code: "B6", floor: 2 },
 ];
 
 async function main(): Promise<void> {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL is not set");
-  const adapter = new PrismaPg({ connectionString });
-  const prisma = new PrismaClient({ adapter });
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
   try {
-    let created = 0;
-    for (const store of INITIAL_STORES) {
-      const existing = await prisma.store.findUnique({ where: { code: store.code } });
-      if (existing) continue;
-      await prisma.store.create({
-        data: {
-          code: store.code,
-          floor: store.floor,
-          status: store.status,
-          displayName: `Store ${store.code}`,
-        },
-      });
-      created += 1;
+    // This runs on every start. Only an empty mall is filled, so a store a game
+    // owner deleted does not come back with the next deploy.
+    if (await prisma.store.count() > 0) {
+      console.log("Seed skipped: the mall already has stores.");
+      return;
     }
-    console.log(`Seed complete: ${created} store(s) created, ${INITIAL_STORES.length - created} already present.`);
+    const { count } = await prisma.store.createMany({
+      data: INITIAL_STORES.map((store) => ({ ...store, displayName: `Store ${store.code}` })),
+    });
+    console.log(`Seed complete: ${count} stores created.`);
   } finally {
     await prisma.$disconnect();
   }

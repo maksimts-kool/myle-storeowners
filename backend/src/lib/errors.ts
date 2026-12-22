@@ -16,3 +16,4 @@ export const forbidden = (code = "forbidden", message?: string) => new HttpError
 export const notFound = (code = "not_found", message?: string) => new HttpError(404, code, message);
 export const conflict = (code: string, message?: string) => new HttpError(409, code, message);
 export const payloadTooLarge = (code = "payload_too_large", message?: string) => new HttpError(413, code, message);
+export const serviceUnavailable = (code: string, message?: string) => new HttpError(503, code, message);

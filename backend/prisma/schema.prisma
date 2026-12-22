@@ -9,163 +9,95 @@ datasource db {
 enum StoreStatus {
   OPEN
   CLOSED
-  ELECTION
+  VACANT // no owner; waiting for a game owner to assign one
 }
 
 enum VersionStatus {
   PENDING
   APPROVED
+  DECLINED // final: the file is gone, the row is history
+  PUBLISHED // the live file; at most one per store
+  SUPERSEDED // was live or approved and a newer file went live; can be published again
+  REPLACED // the owner uploaded a newer file before this one was reviewed
+}
+
+enum ShopNameStatus {
+  PENDING
+  APPROVED
   DECLINED
-  PUBLISHED
-  SUPERSEDED
+  REPLACED // a newer proposal, or a new owner, came before the review
 }
 
-enum ApplicationStatus {
-  APPLIED
-  SELECTED
-  NOT_SELECTED
-  REMOVED
-  CANCELLED
-}
-
-enum ElectionStatus {
-  DRAFT // being prepared, invisible to members
-  SCHEDULED // published, waiting for applicationsOpenAt
-  RUNNING // inside the application and/or voting windows
-  TALLYING // voting closed, winners computed, waiting for a game owner
-  CLOSED // finished; owners assigned and store statuses restored
-  CANCELLED // called off; votes voided and store statuses restored
+enum NotificationStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  SKIPPED // the recipient turned this kind off
 }
 
 model Store {
-  code             String         @id // e.g. "A1".."B6" or any admin-created code
+  code             String             @id // e.g. "A1".."B6" or any admin-created code
   floor            Int // 1 for A*, 2 for B*
-  displayName      String
-  status           StoreStatus    @default(OPEN)
+  displayName      String // "Store A1" until a shop name is approved
+  status           StoreStatus        @default(VACANT)
+  hidden           Boolean            @default(false) // kept, but only game owners see it (A4 is the cargo bay now)
   ownerDiscordId   String?
   ownerDisplayName String?
-  storeIdentifier  String? // e.g. "A3.001.240325" from the in-game sign
-  startingVersion  Int            @default(0) // last version represented by storeIdentifier; new uploads start after it
-  room             Json? // room layout in studs: { width, depth, height, entrance, windows[] } — see services/room.ts
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  ownerSince       DateTime? // when the current owner took over; null for owners from before this was tracked
+  signVersion      Int? // version the in-game sign shows while the portal has no published file
+  startingVersion  Int                @default(0) // highest version number used so far; uploads continue after it
+  room             Json? // room layout in studs: { width, depth, doorOffset, windows[] } — see services/room.ts
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
   versions         StoreVersion[]
   templates        TemplateFile[]
-  applications     StoreApplication[]
-  votes            ElectionVote[]
-  elections        ElectionStore[]
+  nameProposals    ShopNameProposal[]
 
   @@index([ownerDiscordId])
-}
-
-/**
- * A scheduled election round. Everything members can do — applying and voting —
- * is gated by this row's windows, and `status` is advanced by the scheduler in
- * services/election-service.ts rather than by hand.
- */
-model Election {
-  id                  String         @id @default(cuid())
-  title               String
-  status              ElectionStatus @default(DRAFT)
-  applicationsOpenAt  DateTime
-  applicationsCloseAt DateTime
-  votingOpensAt       DateTime
-  votingClosesAt      DateTime
-  createdByDiscordId  String
-  closedAt            DateTime?
-  closedByDiscordId   String?
-  note                String? // shown to members on the elections page
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
-  stores              ElectionStore[]
-  applications        StoreApplication[]
-  votes               ElectionVote[]
-
-  @@index([status, applicationsOpenAt])
-}
-
-/**
- * A store contested in one election. `previousStatus` is what the store's
- * status is restored to when the round closes without a winner or is cancelled.
- */
-model ElectionStore {
-  electionId          String
-  election            Election    @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  storeCode           String
-  store               Store       @relation(fields: [storeCode], references: [code], onDelete: Cascade)
-  previousStatus      StoreStatus @default(OPEN)
-  winnerApplicationId String? // set when a game owner confirms the result
-
-  @@id([electionId, storeCode])
-  @@index([storeCode])
-}
-
-/** A verified member's request to manage one store within one election. */
-model StoreApplication {
-  id                    String            @id @default(cuid())
-  storeCode             String
-  store                 Store             @relation(fields: [storeCode], references: [code], onDelete: Cascade)
-  electionId            String? // null only on rows that predate scheduled elections
-  election              Election?         @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  applicantDiscordId    String
-  applicantDisplayName  String
-  applicantRobloxName   String?
-  status                ApplicationStatus @default(APPLIED)
-  resolvedAt            DateTime?
-  resolvedByDiscordId   String?
-  createdAt             DateTime          @default(now())
-  updatedAt             DateTime          @updatedAt
-  votes                 ElectionVote[]
-
-  // One application per member per round — a member who loses one election may
-  // enter the next one.
-  @@unique([electionId, applicantDiscordId])
-  @@index([applicantDiscordId])
-  @@index([storeCode, status, createdAt])
-}
-
-// Retained for schema-compatible deployments that previously created this
-// table. Application eligibility is now determined only by StoreApplication.
-model ElectionApplicationLock {
-  discordId String   @id
-  lockedAt  DateTime @default(now())
-}
-
-/** A verified member gets one vote for each store in an election. */
-model ElectionVote {
-  id             String           @id @default(cuid())
-  storeCode      String
-  store          Store            @relation(fields: [storeCode], references: [code], onDelete: Cascade)
-  electionId     String? // null only on rows that predate scheduled elections
-  election       Election?        @relation(fields: [electionId], references: [id], onDelete: Cascade)
-  applicationId  String
-  application    StoreApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  voterDiscordId String
-  createdAt      DateTime         @default(now())
-
-  @@unique([electionId, storeCode, voterDiscordId])
-  @@index([applicationId])
 }
 
 model StoreVersion {
   id                  String        @id @default(cuid())
   storeCode           String
   store               Store         @relation(fields: [storeCode], references: [code], onDelete: Cascade)
-  versionNumber       Int // increments per store
+  versionNumber       Int // increments per store; shown as "A1-v5"
   status              VersionStatus @default(PENDING)
   fileName            String // original filename
-  filePath            String // path under the store_files volume
+  filePath            String // path under the store_files volume; empty once the file is deleted
   fileSize            BigInt
   checksum            String? // sha256 hex, computed while streaming
   uploadedByDiscordId String
+  uploadedByName      String?
   note                String? // owner's message
   reviewNote          String? // admin's approve/decline note
   reviewedByDiscordId String?
+  publishedAt         DateTime? // last time it went live
+  endedAt             DateTime? // when it was declined or replaced; retention counts from here
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
 
   @@unique([storeCode, versionNumber])
   @@index([storeCode, createdAt])
+  @@index([endedAt])
+}
+
+/** A shop name an owner asked for. It reaches Store.displayName only once approved. */
+model ShopNameProposal {
+  id                  String         @id @default(cuid())
+  storeCode           String
+  store               Store          @relation(fields: [storeCode], references: [code], onDelete: Cascade)
+  name                String
+  status              ShopNameStatus @default(PENDING)
+  proposedByDiscordId String
+  proposedByName      String?
+  reviewNote          String?
+  reviewedByDiscordId String?
+  reviewedAt          DateTime?
+  createdAt           DateTime       @default(now())
+
+  @@index([storeCode, createdAt])
+  @@index([status])
 }
 
 model TemplateFile {
@@ -184,25 +116,68 @@ model TemplateFile {
 model NotificationPreference {
   discordId           String   @id // the Discord user these preferences belong to
   submissionReceived  Boolean  @default(true)
-  reviewNeeded        Boolean  @default(true)
   submissionApproved  Boolean  @default(true)
   submissionDeclined  Boolean  @default(true)
   submissionPublished Boolean  @default(true)
-  applicationApplied     Boolean  @default(true)
-  applicationSelected    Boolean  @default(true)
-  applicationNotSelected Boolean @default(true)
-  applicationRemoved     Boolean  @default(true)
+  storeAssigned       Boolean  @default(true)
+  storeRemoved        Boolean  @default(true)
+  nameApproved        Boolean  @default(true)
+  nameDeclined        Boolean  @default(true)
+  reviewNeeded        Boolean  @default(true)
+  nameReviewNeeded    Boolean  @default(true)
   updatedAt           DateTime @updatedAt
 }
 
+/**
+ * Every DM the portal sent or tried to send, exactly as worded, and the queue
+ * the sender works through — so a DM still unsent at a restart is not lost.
+ */
 model NotificationLog {
-  id        String   @id @default(cuid())
-  discordId String
-  kind      String
-  storeCode String?
-  success   Boolean
-  detail    String?
-  createdAt DateTime @default(now())
+  id            String             @id @default(cuid())
+  discordId     String
+  recipientName String?
+  kind          String
+  storeCode     String?
+  versionLabel  String? // "A1-v5"
+  status        NotificationStatus @default(QUEUED)
+  title         String? // null on rows from before the text was saved
+  message       String?
+  fields        Json? // [{ name, value, inline? }]
+  color         Int?
+  url           String?
+  detail        String? // machine-readable failure reason
+  attempts      Int                @default(0)
+  nextAttemptAt DateTime           @default(now())
+  sentAt        DateTime?
+  resentAt      DateTime? // a game owner sent it again, as a new row
+  createdAt     DateTime           @default(now())
 
   @@index([createdAt])
+  @@index([status, nextAttemptAt])
+  @@index([discordId])
+}
+
+/** Game owners added in the portal. Those in ADMIN_DISCORD_IDS are not stored and can't be removed here. */
+model GameOwner {
+  discordId        String   @id
+  displayName      String
+  addedByDiscordId String
+  createdAt        DateTime @default(now())
+}
+
+/** What store owners and members may do: one row, id 1. Game owners may always do everything. */
+model RolePermissions {
+  id                 Int      @id @default(1)
+  ownerUpload        Boolean  @default(true)
+  ownerDownload      Boolean  @default(true)
+  ownerHistory       Boolean  @default(true)
+  ownerSuggestName   Boolean  @default(true)
+  ownerTemplates     Boolean  @default(true)
+  memberOwners       Boolean  @default(true)
+  memberFileDetails  Boolean  @default(true)
+  memberRooms        Boolean  @default(true)
+  memberDownload     Boolean  @default(false)
+  memberTemplates    Boolean  @default(false)
+  updatedByDiscordId String?
+  updatedAt          DateTime @updatedAt
 }

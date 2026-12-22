@@ -1,147 +1,110 @@
-import { useEffect, useState } from "react";
-import { Alert, Button, Card, Center, Container, Divider, Group, Loader, Select, Stack, Switch, Text, Title } from "@mantine/core";
-import { IconBell, IconFlask, IconSettings } from "@tabler/icons-react";
+import { useState } from "react";
+import { Button, Group, SegmentedControl, Select, Stack, Switch, Text, useMantineColorScheme, type MantineColorScheme } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { getNotificationPrefs, getStores, type DebugRole, type MeResponse, type NotificationPrefs } from "../api/client";
-import { useClearDebugRole, useSetDebugRole, useUpdateNotificationPrefs } from "../api/mutations";
+import { useDebugRole, useUpdateNotificationPrefs } from "../api/mutations";
+import { LoadError, Loading, PageHead, SectionTitle } from "../components/Page";
+import { Icon, type IconName } from "../components/icons";
 
-interface ToggleDef {
-  key: keyof NotificationPrefs;
-  label: string;
-  description: string;
-  adminOnly?: boolean;
-}
+type Toggle = [key: keyof NotificationPrefs, label: string];
 
-const TOGGLES: ToggleDef[] = [
-  { key: "submissionReceived", label: "Upload received", description: "When your uploaded file is received and queued for review." },
-  { key: "submissionApproved", label: "Approved", description: "When a submission is approved and queued to publish." },
-  { key: "submissionDeclined", label: "Declined", description: "When a submission is declined, with the reason." },
-  { key: "submissionPublished", label: "Published", description: "When your file goes live in the game." },
-  { key: "reviewNeeded", label: "Review needed", description: "When any store uploads a file that needs your review.", adminOnly: true },
-  { key: "applicationApplied", label: "Application received", description: "When your store election application is received." },
-  { key: "applicationSelected", label: "Selected", description: "When you are selected to manage a store." },
-  { key: "applicationNotSelected", label: "Not selected", description: "When you are not selected for a store election." },
-  { key: "applicationRemoved", label: "Removed from election", description: "When a game owner removes your application." },
+const GROUPS: { title: string; icon: IconName; adminOnly?: boolean; toggles: Toggle[] }[] = [
+  { title: "My files", icon: "file", toggles: [
+    ["submissionReceived", "A file I uploaded arrived"],
+    ["submissionApproved", "A file was approved"],
+    ["submissionDeclined", "A file was declined, and why"],
+    ["submissionPublished", "A file went live in the game"],
+  ] },
+  { title: "My store", icon: "store", toggles: [
+    ["storeAssigned", "I get a store"],
+    ["storeRemoved", "I lose a store"],
+    ["nameApproved", "My shop name was approved"],
+    ["nameDeclined", "My shop name was declined, and why"],
+  ] },
+  { title: "Game owner", icon: "gameOwner", adminOnly: true, toggles: [
+    ["reviewNeeded", "A file needs review"],
+    ["nameReviewNeeded", "A shop name needs review"],
+  ] },
 ];
 
-function debugRoleFor(me: MeResponse): DebugRole {
-  switch (me.debugMode?.role) {
-    case "store_owner": return "STORE_OWNER";
-    case "member": return "MEMBER";
-    default: return "GAME_OWNER";
-  }
-}
-
-function DebugModeCard({ me }: { me: MeResponse }) {
-  const [role, setRole] = useState<DebugRole>(debugRoleFor(me));
-  const [storeCode, setStoreCode] = useState(me.debugMode?.storeCode ?? "");
-  const setDebug = useSetDebugRole();
-  const clearDebug = useClearDebugRole();
-  const stores = useQuery({ queryKey: ["stores"], queryFn: getStores, enabled: role === "STORE_OWNER" });
-
-  useEffect(() => {
-    setRole(debugRoleFor(me));
-    setStoreCode(me.debugMode?.storeCode ?? "");
-  }, [me]);
-
-  const storeOptions = (stores.data ?? []).map((store) => ({ value: store.code, label: `${store.code} · ${store.displayName}` }));
-  const requiresStore = role === "STORE_OWNER";
-
+/** Local installs only: see the portal as somebody else. */
+function RolePreview({ me }: { me: MeResponse }) {
+  const current: DebugRole = me.debugMode?.role === "store_owner" ? "STORE_OWNER" : me.debugMode?.role === "member" ? "MEMBER" : "GAME_OWNER";
+  const [role, setRole] = useState<DebugRole>(current);
+  const [storeCode, setStoreCode] = useState<string | null>(me.debugMode?.storeCode ?? null);
+  const preview = useDebugRole();
+  const stores = useQuery({ queryKey: ["stores"], queryFn: getStores });
   return (
-    <Card withBorder radius="lg" padding="lg">
-      <Group gap="sm" mb="xs">
-        <IconFlask size={20} />
-        <Text fw={700} fz="lg">Debug role preview</Text>
-      </Group>
-      <Text size="sm" c="dimmed" mb="md">
-        Preview the portal as another role in this browser session. Nobody's real assignment changes.
-      </Text>
-      <Stack gap="sm">
+    <section>
+      <SectionTitle icon="preview" mb={0}>Preview as another role</SectionTitle>
+      <Text c="dimmed" size="sm" mb="sm">Only on this local portal, and only in this browser.</Text>
+      <Group align="flex-end">
         <Select
-          label="Act as"
-          data={[
-            { value: "GAME_OWNER", label: "Game owner" },
-            { value: "STORE_OWNER", label: "Store owner" },
-            { value: "MEMBER", label: "Member" },
-          ]}
-          value={role}
-          onChange={(value) => setRole((value ?? "GAME_OWNER") as DebugRole)}
+          label="Role"
           allowDeselect={false}
+          value={role}
+          onChange={(value) => setRole(value as DebugRole)}
+          data={[{ value: "GAME_OWNER", label: "Game owner" }, { value: "STORE_OWNER", label: "Store owner" }, { value: "MEMBER", label: "Member" }]}
         />
-        {requiresStore && (
-          <Select
-            label="Store to manage"
-            placeholder={stores.isLoading ? "Loading stores…" : "Choose a store"}
-            data={storeOptions}
-            value={storeCode || null}
-            searchable
-            nothingFoundMessage="No stores found"
-            onChange={(value) => setStoreCode(value ?? "")}
-          />
-        )}
-        <Group justify="flex-end" mt="xs">
-          {me.debugMode && <Button variant="default" loading={clearDebug.isPending} onClick={() => clearDebug.mutate()}>Stop debugging</Button>}
-          <Button color="orange" loading={setDebug.isPending} disabled={requiresStore && !storeCode} onClick={() => setDebug.mutate({ role, ...(requiresStore ? { storeCode } : {}) })}>
-            Apply preview
-          </Button>
-        </Group>
-      </Stack>
-    </Card>
+        {role === "STORE_OWNER" && <Select label="Store" value={storeCode} onChange={setStoreCode} data={(stores.data ?? []).map((s) => s.code)} />}
+        <Button
+          loading={preview.isPending}
+          disabled={role === "STORE_OWNER" && !storeCode}
+          onClick={() => preview.mutate(role === "GAME_OWNER" ? null : { role, ...(role === "STORE_OWNER" && storeCode ? { storeCode } : {}) })}
+        >
+          Switch
+        </Button>
+      </Group>
+    </section>
   );
 }
 
 export function SettingsPage({ me }: { me: MeResponse }) {
-  const isAdmin = me.role === "game_owner";
-  const { data: prefs, isLoading, isError } = useQuery({ queryKey: ["notificationPrefs"], queryFn: getNotificationPrefs });
+  const { data: prefs, isPending, error, refetch } = useQuery({ queryKey: ["notificationPrefs"], queryFn: getNotificationPrefs });
   const update = useUpdateNotificationPrefs();
-
-  const toggles = TOGGLES.filter((t) => !t.adminOnly || isAdmin);
+  const { colorScheme, setColorScheme } = useMantineColorScheme();
 
   return (
-    <Container size="sm" py="xl">
-      <Stack gap="lg">
-        <div>
-          <Title order={2}>
-            <IconSettings size={26} style={{ verticalAlign: "-4px", marginRight: 8 }} />
-            Settings
-          </Title>
-          <Text c="dimmed">Manage how the portal reaches you.</Text>
-        </div>
-
-        <Card withBorder radius="lg" padding="lg">
-          <Group gap="sm" mb="md">
-            <IconBell size={20} />
-            <Text fw={700} fz="lg">Discord notifications</Text>
-          </Group>
-
-          {isLoading && <Center py="md"><Loader color="grape" size="sm" /></Center>}
-          {isError && <Alert color="red">Could not load your notification settings. Please refresh.</Alert>}
-
-          {prefs && (
-            <Stack gap={0}>
-              {toggles.map((t, i) => (
-                <div key={t.key}>
-                  {i > 0 && <Divider my="sm" />}
-                  <Group justify="space-between" wrap="nowrap" gap="lg">
-                    <div>
-                      <Text fw={500}>{t.label}</Text>
-                      <Text size="xs" c="dimmed">{t.description}</Text>
-                    </div>
+    <div style={{ maxWidth: 640 }}>
+      <PageHead title="Settings" icon="settings" />
+      <Stack gap="2.5rem">
+        <section>
+          <SectionTitle icon="appearance" mb="sm">Appearance</SectionTitle>
+          <SegmentedControl
+            aria-label="Appearance"
+            value={colorScheme}
+            onChange={(value) => setColorScheme(value as MantineColorScheme)}
+            data={[{ label: "Same as device", value: "auto" }, { label: "Light", value: "light" }, { label: "Dark", value: "dark" }]}
+          />
+        </section>
+        <section>
+          <SectionTitle icon="discord" mb={0}>Discord messages</SectionTitle>
+          <Text c="dimmed" size="sm">Send me a message when:</Text>
+          {isPending && <Loading />}
+          {!isPending && !prefs && <LoadError what="Your message settings" error={error} retry={() => void refetch()} />}
+          {prefs && GROUPS.filter((g) => !g.adminOnly || me.role === "game_owner").map((group) => (
+            <fieldset key={group.title} style={{ border: 0, margin: "1.75rem 0 0", padding: 0 }}>
+              <Text component="legend" fw={700} p={0} pb="xs"><span className="with-icon"><Icon name={group.icon} size={18} />{group.title}</span></Text>
+              <ul className="rows">
+                {group.toggles.map(([key, label]) => (
+                  <li key={key}>
                     <Switch
-                      checked={prefs[t.key]}
-                      disabled={update.isPending}
-                      onChange={(e) => update.mutate({ [t.key]: e.currentTarget.checked })}
-                      color="grape"
+                      label={label}
+                      labelPosition="left"
+                      size="md"
+                      py="sm"
+                      checked={prefs[key]}
+                      onChange={(event) => update.mutate({ [key]: event.currentTarget.checked })}
+                      styles={{ body: { justifyContent: "space-between" }, labelWrapper: { flex: 1 } }}
                     />
-                  </Group>
-                </div>
-              ))}
-            </Stack>
-          )}
-        </Card>
-
-        {me.canDebug && <DebugModeCard me={me} />}
+                  </li>
+                ))}
+              </ul>
+            </fieldset>
+          ))}
+        </section>
+        {me.canDebug && <RolePreview key={me.debugMode?.role ?? "none"} me={me} />}
       </Stack>
-    </Container>
+    </div>
   );
 }

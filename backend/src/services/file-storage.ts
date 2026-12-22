@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { MultipartFile } from "@fastify/multipart";
 import type { Config } from "../config.js";
 import { badRequest, payloadTooLarge } from "../lib/errors.js";
+
+/** Suffix of a file that is still being received. */
+const PARTIAL = ".part";
 
 const ALLOWED_EXTENSIONS = new Set([".rbxl", ".rbxlx"]);
 
@@ -74,20 +77,32 @@ export async function saveMultipartFile(
     },
   });
 
+  // Written under a temporary name, so a file at its real path is always whole.
+  const partial = `${destPath}${PARTIAL}`;
   try {
-    await pipeline(file.file, meter, createWriteStream(destPath));
+    await pipeline(file.file, meter, createWriteStream(partial));
+    // @fastify/multipart sets truncated when its own limit trips first.
+    if (file.file.truncated) {
+      throw payloadTooLarge("file_too_large", `File exceeds the ${config.MAX_UPLOAD_BYTES} byte limit`);
+    }
+    await rename(partial, destPath);
   } catch (error) {
-    await rm(destPath, { force: true });
+    await rm(partial, { force: true });
     throw error;
   }
 
-  // @fastify/multipart sets truncated when its own limit trips first.
-  if (file.file.truncated) {
-    await rm(destPath, { force: true });
-    throw payloadTooLarge("file_too_large", `File exceeds the ${config.MAX_UPLOAD_BYTES} byte limit`);
-  }
-
   return { filePath: destPath, fileName: file.filename, fileSize: bytes, checksum: hash.digest("hex") };
+}
+
+/** Remove uploads that were cut off by a crash or restart more than a day ago. */
+export async function deleteAbandonedUploads(config: Config, now: number = Date.now()): Promise<void> {
+  const entries = await readdir(storeRoot(config), { recursive: true });
+  for (const entry of entries) {
+    if (!entry.endsWith(PARTIAL)) continue;
+    const file = path.join(storeRoot(config), entry);
+    const info = await stat(file).catch(() => null);
+    if (info && now - info.mtimeMs > 24 * 60 * 60 * 1000) await rm(file, { force: true });
+  }
 }
 
 /** Delete a single stored file, ignoring a missing file. */

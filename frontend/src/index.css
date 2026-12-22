@@ -1,27 +1,589 @@
+/* Signs are real objects: navy with white letters in both colour schemes. */
 :root {
-  color-scheme: light dark;
+  --sign: #0b1f2e;
+  --sign-raised: #17303f;
+  --sign-line: #37566a;
+  --sign-text: #f6f3ef;
+  --sign-dim: #a9bbc7;
+  --floor: #ff5500; /* floors and finding your way */
+  --store: #04afec; /* stores and what is live in them */
+  --mine: #ff66cc;
+  --page: #eceeef;
+  --panel: #ffffff;
+  --line: #cfd6da;
+  --tone-live: #00678d;
+  --tone-waiting: #7a4a08;
+  --tone-good: #2f6b00;
+  --tone-bad: #b3243b;
+  --tone-quiet: #51626f;
+}
+[data-mantine-color-scheme="dark"] {
+  --page: #101a21;
+  --panel: #16232d;
+  --line: #31444f;
+  --tone-live: #54caf5;
+  --tone-waiting: #efb861;
+  --tone-good: #92d050;
+  --tone-bad: #ff8a9b;
+  --tone-quiet: #a3b2bd;
 }
 
+html {
+  /* Keeps what is focused out from under the fixed bars. */
+  scroll-padding: 5rem 0;
+}
 body {
   margin: 0;
+  background: var(--page);
+  -webkit-tap-highlight-color: transparent;
+}
+h1, h2, h3 {
+  text-wrap: balance;
+}
+:focus-visible {
+  outline: 3px solid var(--floor);
+  outline-offset: 2px;
 }
 
-/* Flat, calm background — no gradients or glows, just the surface colour. */
-.app-backdrop {
-  min-height: 100vh;
-  background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-8));
+/* The lettering on the in-game signs: white, with a coloured outline. */
+.lettering {
+  color: var(--sign-text);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.045em;
+  -webkit-text-stroke: 0.1em var(--outline, var(--floor));
+  paint-order: stroke fill;
 }
 
-/* Store cards read as bordered tiles; hover firms up the stroke instead of floating. */
-.store-card {
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-.store-card:hover {
-  border-color: var(--mantine-color-grape-filled);
-  background-color: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6));
+/* Overpass sits high in its line; this centres it in buttons. */
+.mantine-Button-label {
+  padding-top: 0.14em;
 }
 
-/* Keep badge labels intact. The header wraps before a label is ellipsized. */
-.store-card__badge {
-  flex: 0 0 auto;
+.with-icon {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
+.with-icon > svg { color: var(--mantine-color-dimmed); }
+
+/* An "off" switch has to be visible too. */
+.mantine-Switch-input:not(:checked) + .mantine-Switch-track {
+  background: var(--mantine-color-dimmed);
+  border-color: var(--mantine-color-dimmed);
+}
+
+/* --- Shell --------------------------------------------------------------- */
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+}
+.skip-link:focus {
+  left: 1rem;
+  top: 0.75rem;
+  z-index: 300;
+  padding: 0.5rem 1rem;
+  background: var(--floor);
+  color: var(--sign);
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: var(--sign);
+  color: var(--sign-text);
+}
+.topbar__inner {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  height: 4rem;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+  font-size: 1.3rem;
+  white-space: nowrap;
+}
+.nav {
+  display: flex;
+  align-self: stretch;
+  gap: 0.25rem;
+  margin-right: auto;
+}
+.nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.9rem;
+  color: var(--sign-dim);
+  font-weight: 600;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+.nav a:hover {
+  color: var(--sign-text);
+}
+.nav a[aria-current="page"] {
+  color: var(--sign-text);
+  box-shadow: inset 0 -4px var(--floor);
+}
+.nav__count {
+  min-width: 1.35rem;
+  padding: 0.1rem 0.35rem 0;
+  border-radius: 1rem;
+  background: var(--floor);
+  color: var(--sign);
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  color: var(--sign-text);
+}
+.main {
+  padding-block: 2rem 4rem;
+}
+
+/* On phones and tablets the same links sit along the bottom, always in reach. */
+@media (max-width: 64em) {
+  .topbar__inner {
+    height: 3.25rem;
+    justify-content: space-between;
+  }
+  .nav {
+    position: fixed;
+    inset: auto 0 0;
+    gap: 0;
+    margin: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--sign);
+    border-top: 1px solid var(--sign-line);
+  }
+  .nav a {
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.15rem;
+    min-width: 0;
+    height: 3.75rem;
+    padding: 0;
+    font-size: 0.75rem;
+  }
+  .nav a[aria-current="page"] {
+    box-shadow: inset 0 4px var(--floor);
+  }
+  .nav__count {
+    position: absolute;
+    top: 0.35rem;
+    left: calc(50% + 0.35rem);
+  }
+  .main {
+    padding-block: 1.25rem calc(6rem + env(safe-area-inset-bottom));
+  }
+}
+
+.preview-bar {
+  background: #e29b40;
+  color: var(--sign);
+}
+
+/* --- The board: the mall map ---------------------------------------------- */
+
+.board {
+  background: var(--sign);
+  color: var(--sign-text);
+  border: 6px solid #dcd8d2;
+  border-radius: 3px;
+}
+[data-mantine-color-scheme="dark"] .board {
+  border-color: #47535b;
+}
+.board__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 1.1rem 1.25rem 0.9rem;
+}
+.floors {
+  display: flex;
+  gap: 1.75rem;
+}
+.floors button {
+  min-height: 44px;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--sign-dim);
+  font: inherit;
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.floors button:hover {
+  color: var(--sign-text);
+}
+.floors button[aria-pressed="true"] {
+  color: var(--sign-text);
+  font-size: 2rem;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sign-dim);
+  font-size: 0.9rem;
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.swatch {
+  width: 1rem;
+  height: 0.8rem;
+  border: 2px solid transparent;
+}
+.swatch--live { background: var(--sign-text); }
+.swatch--dark { background: var(--sign-raised); border-color: var(--sign-line); }
+.swatch--vacant { border: 2px dashed var(--sign-dim); }
+.swatch--mine { border-color: var(--mine); }
+
+.plan {
+  position: relative;
+  container-type: inline-size;
+  /* Leaves the start of the directory in view below the map. */
+  max-width: max(34rem, calc((100dvh - 19rem) * 1.7));
+  margin: 0 auto 1rem;
+  width: calc(100% - 2rem);
+}
+.plan > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.plan__walls { fill: #102939; stroke: var(--sign-dim); stroke-width: 1.4; stroke-linejoin: round; }
+.plan__opening { fill: var(--sign); stroke: #e29b40; stroke-width: 0.8; }
+.plan__stairs { fill: none; stroke: var(--sign-line); stroke-width: 1; }
+
+.unit {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.3em;
+  overflow: hidden;
+  padding: 0.35em 0.45em;
+  border: 2px solid var(--sign-line);
+  background: var(--sign-raised);
+  color: var(--sign-text);
+  font-size: clamp(0.7rem, 1.35cqw, 1rem);
+  line-height: 1.15;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+.unit__code {
+  font-size: clamp(1.05rem, 2.9cqw, 2rem);
+  font-weight: 800;
+  line-height: 1;
+}
+.unit__name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.unit__state {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+}
+.unit--lit {
+  border-color: var(--sign-text);
+  background: var(--sign-text);
+  color: var(--sign);
+}
+.unit--vacant {
+  border: 2px dashed var(--sign-dim);
+  background: transparent;
+}
+.unit--mine {
+  border: 3px solid var(--mine);
+  box-shadow: 0 0 1.1rem rgb(255 102 204 / 0.55);
+}
+a.unit:hover {
+  border-color: var(--store);
+}
+a.unit:focus-visible {
+  z-index: 1;
+}
+.unit--landmark {
+  border: 1px solid var(--sign-line);
+  background: none;
+  color: var(--sign-dim);
+  font-weight: 600;
+  align-items: center;
+  text-align: center;
+}
+.unit--bare {
+  overflow: visible;
+  white-space: nowrap;
+  border: 0;
+}
+.unit--bare .unit__name { overflow-wrap: normal; }
+@container (max-width: 40rem) {
+  .unit {
+    align-items: center;
+    padding: 0.1em;
+  }
+  .unit__name:not(.unit--landmark .unit__name),
+  .unit__state {
+    display: none;
+  }
+  /* Too small for the words: the icon stands in for them. */
+  .unit--small .unit__name {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+
+/* --- Directory and other lists --------------------------------------------- */
+
+.directory {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 1.75rem 3rem;
+}
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 2px solid var(--mantine-color-text);
+}
+.rows > li {
+  border-bottom: 1px solid var(--line);
+}
+.directory__row {
+  display: grid;
+  grid-template-columns: 3.4rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.75rem;
+  padding: 0.5rem 0.25rem;
+  color: inherit;
+  text-decoration: none;
+}
+.directory__row:hover {
+  background: var(--panel);
+}
+.directory__code {
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.directory__row--mine .directory__code {
+  justify-self: start;
+  border-bottom: 4px solid var(--mine);
+}
+
+/* --- Status: shape and word, not only colour --------------------------------- */
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--tone);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.status svg { flex: none; }
+.status[data-tone="live"] { --tone: var(--tone-live); }
+.status[data-tone="waiting"] { --tone: var(--tone-waiting); }
+.status[data-tone="good"] { --tone: var(--tone-good); }
+.status[data-tone="bad"] { --tone: var(--tone-bad); }
+.status[data-tone="quiet"] { --tone: var(--tone-quiet); }
+
+/* --- Pages ------------------------------------------------------------------- */
+
+.storefront {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem 1.75rem;
+  padding: 1.5rem 1.75rem;
+  background: var(--sign);
+  color: var(--sign-text);
+  border-radius: 3px;
+}
+.storefront__code {
+  --outline: #00aaff;
+  font-size: clamp(3.25rem, 9vw, 5rem);
+  text-box: trim-both cap alphabetic;
+}
+.storefront__facts {
+  margin: 0;
+  color: var(--sign-dim);
+}
+.storefront__live {
+  text-align: right;
+}
+@media (max-width: 40em) {
+  .storefront {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 1.1rem;
+  }
+  .storefront__live {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 2.5rem;
+}
+.columns--even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 62em) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* What to do next: the only filled panel on a store page. */
+.next {
+  padding: 1.35rem 1.5rem;
+  background: var(--panel);
+  border-left: 6px solid var(--tone);
+}
+.next[data-tone="live"] { --tone: var(--store); }
+.next[data-tone="waiting"] { --tone: #e29b40; }
+.next[data-tone="good"] { --tone: #55aa00; }
+.next[data-tone="bad"] { --tone: #d9364f; }
+.next[data-tone="quiet"] { --tone: var(--tone-quiet); }
+
+.next .next__icon { color: var(--tone-ink); }
+.next[data-tone="live"] { --tone-ink: var(--tone-live); }
+.next[data-tone="waiting"] { --tone-ink: var(--tone-waiting); }
+.next[data-tone="good"] { --tone-ink: var(--tone-good); }
+.next[data-tone="bad"] { --tone-ink: var(--tone-bad); }
+.next[data-tone="quiet"] { --tone-ink: var(--tone-quiet); }
+
+.quote {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.9rem;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.next .quote { background: var(--page); }
+
+.dropzone {
+  display: grid;
+  place-items: center;
+  min-height: 11rem;
+  background: var(--panel);
+  border: 2px dashed var(--mantine-color-dimmed);
+  text-align: center;
+}
+.dropzone__icon { color: var(--mantine-color-anchor); }
+.dropzone[data-accept] { border-color: var(--floor); }
+.dropzone[data-reject] { border-color: var(--tone-bad); }
+
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem 1.5rem;
+  padding: 1rem 0.25rem;
+}
+.item__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.item--stacked { grid-template-columns: minmax(0, 1fr); }
+.item--stacked .item__actions { justify-content: flex-start; }
+@media (max-width: 48em) {
+  .item { grid-template-columns: minmax(0, 1fr); }
+  .item__actions { justify-content: flex-start; }
+}
+.break { overflow-wrap: anywhere; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* The DM as it looked in Discord. */
+.dm {
+  max-width: 32rem;
+  padding: 0.9rem 1.1rem;
+  background: var(--panel);
+  border-left: 4px solid var(--sign-line);
+}
+.dm dl {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0.75rem 0 0;
+}
+.dm dt { font-weight: 700; }
+.dm dd { margin: 0; overflow-wrap: anywhere; }
+
+.landing {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 1.5rem;
+  box-sizing: border-box;
+  background: var(--sign);
+  color: var(--sign-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .unit, .directory__row, .nav a { transition: background-color 120ms, border-color 120ms, color 120ms; }
+  /* The lights come on once, when the map opens. */
+  .unit__state {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+}
+.unit--lit { animation: lights-on 700ms steps(1) backwards; animation-delay: var(--delay); }
+  @keyframes lights-on {
+    0%, 30% { background: var(--sign-raised); color: var(--sign-text); }
+    15%, 45% { background: var(--sign-text); color: var(--sign); }
+    60% { background: var(--sign-raised); color: var(--sign-text); }
+  }
+}
+
+.tabs {
+  display: flex;
+  gap: 1.5rem;
+  margin-bottom: 1.75rem;
+  border-bottom: 1px solid var(--line);
+}
+.tabs a {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  color: var(--mantine-color-dimmed);
+  font-weight: 700;
+  text-decoration: none;
+}
+.tabs a:hover { color: var(--mantine-color-text); }
+.tabs a[aria-current="page"] {
+  color: var(--mantine-color-text);
+  box-shadow: inset 0 -3px var(--floor);
+}
+.item--center { align-items: center; }

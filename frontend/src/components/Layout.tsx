@@ -1,111 +1,101 @@
-import { AppShell, Avatar, Badge, Button, Group, Menu, Text, Title, UnstyledButton } from "@mantine/core";
-import { IconBuildingStore, IconCheckbox, IconLogout, IconSettings, IconShieldCog } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Avatar, Button, Container, Group, Menu, Text, UnstyledButton, useMantineColorScheme } from "@mantine/core";
+import {
+  IconBuildingStore, IconClipboardCheck, IconFileText, IconLogout, IconMap2, IconMessage2, IconMoon, IconSettings, IconSun, IconUsers,
+} from "@tabler/icons-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { logout, type MeResponse } from "../api/client";
+import { Link, NavLink, useNavigate } from "react-router-dom";
+import { getReviewQueue, logout, type MeResponse } from "../api/client";
+import { useDebugRole } from "../api/mutations";
+import { Icon } from "./icons";
+
+const ROLE = { game_owner: "Game owner", store_owner: "Store owner", member: "Member" };
 
 export function Layout({ me, children }: { me: MeResponse; children: ReactNode }) {
   const navigate = useNavigate();
-  const location = useLocation();
   const queryClient = useQueryClient();
+  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  const stopPreview = useDebugRole();
   const isAdmin = me.role === "game_owner";
-  const isStoreOwner = me.role === "store_owner";
+  const review = useQuery({ queryKey: ["review"], queryFn: getReviewQueue, enabled: isAdmin, refetchInterval: 60_000 });
+  const waiting = review.data ? review.data.versions.length + review.data.names.length : 0;
+  const name = me.user?.globalName || me.user?.username || "Account";
+  const ownStores = isAdmin ? [] : me.storeCodes ?? [];
 
   async function handleLogout() {
     await logout();
+    queryClient.clear();
+    navigate("/", { replace: true });
     await queryClient.invalidateQueries({ queryKey: ["me"] });
-    navigate("/");
   }
 
-  const displayName = me.user?.globalName || me.user?.username || "Account";
-  const roleLabel = isAdmin ? "Game owner" : isStoreOwner ? "Store owner" : "Member";
-
   return (
-    <AppShell header={{ height: 64 }} padding="md">
-      <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap">
-          <Group gap="xs" wrap="nowrap">
-            <Text fz={26}>🏬</Text>
-            <div>
-              <Title order={4} lh={1}>My Lifts Mall</Title>
-              <Text size="xs" c="dimmed" lh={1}>Store Owners Portal</Text>
-            </div>
-          </Group>
-
-          <Group gap="xs" wrap="nowrap">
-            <Button
-              component={Link}
-              to="/stores"
-              variant={location.pathname.startsWith("/stores") ? "light" : "subtle"}
-              leftSection={<IconBuildingStore size={18} />}
-              visibleFrom="xs"
-            >
-              Stores
-            </Button>
-            <Button
-              component={Link}
-              to="/applications"
-              variant={location.pathname.startsWith("/applications") ? "light" : "subtle"}
-              leftSection={<IconCheckbox size={18} />}
-              visibleFrom="xs"
-            >
-              Elections
-            </Button>
+    <>
+      <a className="skip-link" href="#content">Skip to content</a>
+      <header className="topbar">
+        <Container size="xl" className="topbar__inner">
+          <Link to="/" className="brand"><Icon name="lift" size={26} /><span className="lettering">My Lifts Mall</span></Link>
+          <nav className="nav" aria-label="Main">
+            <NavLink to="/" end><IconMap2 size={20} aria-hidden />Map</NavLink>
+            {ownStores.map((code) => (
+              <NavLink key={code} to={`/stores/${code}`}>
+                <IconBuildingStore size={20} aria-hidden />{ownStores.length === 1 ? "My store" : code}
+              </NavLink>
+            ))}
             {isAdmin && (
-              <Button
-                component={Link}
-                to="/admin"
-                variant={location.pathname.startsWith("/admin") ? "light" : "subtle"}
-                leftSection={<IconShieldCog size={18} />}
-                visibleFrom="xs"
-              >
-                Admin
-              </Button>
+              <>
+                <NavLink to="/admin/review">
+                  <IconClipboardCheck size={20} aria-hidden />Review
+                  {waiting > 0 && <span className="nav__count" aria-label={`${waiting} waiting`}>{waiting}</span>}
+                </NavLink>
+                <NavLink to="/admin/stores"><IconBuildingStore size={20} aria-hidden />Stores</NavLink>
+                <NavLink to="/admin/people"><IconUsers size={20} aria-hidden />People</NavLink>
+                <NavLink to="/admin/templates"><IconFileText size={20} aria-hidden />Templates</NavLink>
+                <NavLink to="/admin/messages"><IconMessage2 size={20} aria-hidden />Messages</NavLink>
+              </>
             )}
-            <Menu position="bottom-end" withArrow>
-              <Menu.Target>
-                <UnstyledButton>
-                  <Group gap="xs" wrap="nowrap">
-                    <Avatar src={me.user?.avatarUrl} radius="xl" size={34} color="grape">
-                      {displayName.slice(0, 2).toUpperCase()}
-                    </Avatar>
-                    <Badge size="xs" color={me.debugMode ? "orange" : isAdmin ? "grape" : isStoreOwner ? "violet" : "blue"} visibleFrom="sm">
-                      {me.debugMode ? `Debug: ${roleLabel}` : roleLabel}
-                    </Badge>
-                  </Group>
-                </UnstyledButton>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Label>{displayName}</Menu.Label>
-                {/* Navigation shortcuts — only on mobile, where the top-bar buttons are hidden. */}
-                <Menu.Item component={Link} to="/stores" leftSection={<IconBuildingStore size={16} />} hiddenFrom="xs">
-                  Stores
-                </Menu.Item>
-                <Menu.Item component={Link} to="/applications" leftSection={<IconCheckbox size={16} />} hiddenFrom="xs">
-                  Elections
-                </Menu.Item>
-                {isAdmin && (
-                  <Menu.Item component={Link} to="/admin" leftSection={<IconShieldCog size={16} />} hiddenFrom="xs">
-                    Admin dashboard
-                  </Menu.Item>
-                )}
-                <Menu.Item component={Link} to="/settings" leftSection={<IconSettings size={16} />}>
-                  Settings
-                </Menu.Item>
-                <Menu.Divider />
-                <Menu.Item color="red" leftSection={<IconLogout size={16} />} onClick={handleLogout}>
-                  Log out
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
-          </Group>
-        </Group>
-      </AppShell.Header>
-
-      <AppShell.Main>
-        <div className="app-backdrop">{children}</div>
-      </AppShell.Main>
-    </AppShell>
+            {!isAdmin && <NavLink to="/settings"><IconSettings size={20} aria-hidden />Settings</NavLink>}
+          </nav>
+          <Menu position="bottom-end" width={220}>
+            <Menu.Target>
+              <UnstyledButton className="account" aria-label={`Account menu for ${name}`}>
+                <Text visibleFrom="lg" size="sm" ta="right" lh={1.2}>
+                  <Text span fw={700} inherit display="block">{name}</Text>
+                  <Text span c="var(--sign-dim)" inherit>{ROLE[me.role ?? "member"]}</Text>
+                </Text>
+                <Avatar src={me.user?.avatarUrl} size={34} alt="" variant="filled" color="orange">{name.slice(0, 2).toUpperCase()}</Avatar>
+              </UnstyledButton>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Label hiddenFrom="lg">{name}, {ROLE[me.role ?? "member"].toLowerCase()}</Menu.Label>
+              <Menu.Item component={Link} to="/settings" leftSection={<IconSettings size={18} />}>Settings</Menu.Item>
+              <Menu.Item
+                leftSection={colorScheme === "dark" ? <IconSun size={18} /> : <IconMoon size={18} />}
+                onClick={() => setColorScheme(colorScheme === "dark" ? "light" : "dark")}
+              >
+                {colorScheme === "dark" ? "Light mode" : "Dark mode"}
+              </Menu.Item>
+              <Menu.Item leftSection={<IconLogout size={18} />} onClick={() => void handleLogout()}>Log out</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Container>
+        {me.debugMode && (
+          <div className="preview-bar">
+            <Container size="xl" py={6}>
+              <Group justify="space-between" gap="xs">
+                <Text size="sm" fw={600}>
+                  You are previewing the portal as a {ROLE[me.debugMode.role].toLowerCase()}
+                  {me.debugMode.storeCode ? ` of ${me.debugMode.storeCode}` : ""}.
+                </Text>
+                <Button size="compact-sm" color="dark" loading={stopPreview.isPending} onClick={() => stopPreview.mutate(null)}>
+                  Stop preview
+                </Button>
+              </Group>
+            </Container>
+          </div>
+        )}
+      </header>
+      <Container component="main" id="content" size="xl" className="main" tabIndex={-1}>{children}</Container>
+    </>
   );
 }
