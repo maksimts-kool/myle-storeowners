@@ -16,6 +16,7 @@ separate bot repo (`mylebot`, `src/features/portal/`).
 frontend/  React 18 + Vite + Mantine 7 + React Query + axios (SPA)
 backend/   Fastify 5 + Prisma 7 + PostgreSQL, Zod validation, JWT cookie session
 compose.yml  web (Caddy) + api + db
+compose.portainer.yml  the same without db, for the server's shared PostgreSQL (production)
 ```
 
 | Path | What |

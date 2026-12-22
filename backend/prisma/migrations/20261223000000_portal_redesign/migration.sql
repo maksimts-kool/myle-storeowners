@@ -24,6 +24,9 @@ ALTER TABLE "Store" ALTER COLUMN "status" TYPE "StoreStatus_new"
 DROP TYPE "StoreStatus";
 ALTER TYPE "StoreStatus_new" RENAME TO "StoreStatus";
 ALTER TABLE "Store" ALTER COLUMN "status" SET DEFAULT 'VACANT';
+-- From now on a store is VACANT exactly when an open one would have no owner.
+UPDATE "Store" SET "status" = 'VACANT' WHERE "status" = 'OPEN' AND "ownerDiscordId" IS NULL;
+UPDATE "Store" SET "status" = 'OPEN' WHERE "status" = 'VACANT' AND "ownerDiscordId" IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- Stores and version numbers

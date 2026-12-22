@@ -1,0 +1,61 @@
+# Portainer stack for a host that already runs one PostgreSQL for several
+# stacks. Deploy it as a Git stack from this repository with this file as the
+# compose path and the name "myle-storeowners": the uploads volume is named
+# after the stack. The .env values go in the stack's environment.
+#
+# The shared server must already hold the POSTGRES_DB database owned by
+# POSTGRES_USER, on the external network SHARED_DB_NETWORK. For a stack with its
+# own PostgreSQL, use compose.yml.
+services:
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_BASE_PATH: ${VITE_BASE_PATH:-/}
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    networks: [default, shared-db]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-storeowners}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@${SHARED_DB_HOST:-shared-postgres}:5432/${POSTGRES_DB:-storeowners}?schema=public
+      API_HOST: 0.0.0.0
+      API_PORT: 3000
+      TRUST_PROXY: all
+      STORE_FILES_DIR: /data/store-files
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:?set DISCORD_CLIENT_ID}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:?set DISCORD_CLIENT_SECRET}
+      DISCORD_OAUTH_REDIRECT_URI: ${DISCORD_OAUTH_REDIRECT_URI:?set DISCORD_OAUTH_REDIRECT_URI}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL}
+      ADMIN_DISCORD_IDS: ${ADMIN_DISCORD_IDS:?set ADMIN_DISCORD_IDS}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      BOT_NOTIFY_URL: ${BOT_NOTIFY_URL:-}
+      BOT_NOTIFY_SECRET: ${BOT_NOTIFY_SECRET:-}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-262144000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+    volumes:
+      - store_files:/data
+    extra_hosts:
+      # Lets BOT_NOTIFY_URL reach a bot running on the host (host.docker.internal).
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>{if(!r.ok){process.exit(1)}}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+volumes:
+  store_files:
+
+networks:
+  shared-db:
+    name: ${SHARED_DB_NETWORK:-shared-db}
+    external: true
